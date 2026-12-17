@@ -8,4 +8,4 @@ Para música se selecciona una pista sin protección desde la biblioteca del iPh
 
 iOS no ofrece a la app una captura general del audio de otras aplicaciones. Las pistas protegidas, incluidas muchas canciones de suscripción, pueden no estar disponibles. Se requiere una pista accesible y autorización para usarla. Para evitar que el micrófono recoja también la música del altavoz, se recomienda usar auriculares.
 
-La grabación de video usa la salida nativa de AVFoundation. Los filtros de foto todavía no se aplican al archivo de video. La reproducción, el enrutamiento y la mezcla requieren pruebas en un iPhone real.
+La grabación usa AVFoundation. El editor aplica el filtro al exportar una versión del video mediante Core Image. La reproducción, el enrutamiento y la mezcla requieren pruebas en un iPhone real.

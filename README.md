@@ -1,74 +1,77 @@
 # VintageCam
 
-Editor fotográfico nativo para iPhone, desarrollado con SwiftUI, Core Image y Metal. Permite aplicar estilos de inspiración analógica, importar ajustes compatibles de Lightroom y guardar copias en Fotos.
+Editor y cámara fotográfica nativos para iOS y Android, con estilos inspirados en película analógica. El procesamiento de imágenes se realiza en el dispositivo.
 
-## Funciones
+## Plataformas
 
-- Cámara con vista previa filtrada y selección de imágenes de la fototeca.
-- Vintage original, Polaroid 600 y estilos de color y blanco y negro.
-- Curvas tonales, respuesta cromática por luminancia, halación y grano ajustable.
-- Adaptación local de algunos estilos con Vision y revisión de calidad de la vista previa.
-- Comparación antes y después, favoritos y estilos guardados.
-- Recortes 4:5, 1:1 y 9:16, exportación JPEG o HEIF y HDR cuando es compatible.
-- Control de metadatos y ubicación. Las fotos se procesan en el dispositivo.
+| iOS | Android |
+| --- | --- |
+| SwiftUI, AVFoundation, Core Image y Metal | Kotlin, Jetpack Compose, CameraX y OpenGL ES |
+| iOS 17 o posterior | Android 10 (API 29) o posterior |
+| Cámara filtrada, edición de fotos y flujo de video | Cámara, edición de fotos y exportación JPEG |
 
-## Requisitos
+Las funciones disponibles varían por plataforma. Consulta las guías de [iOS](docs/guides/video-workflow.md) y [Android](android/README.md) para conocer sus límites.
 
-- macOS con Xcode 26 o posterior.
-- iPhone con iOS 17 o posterior para ejecutar en un dispositivo.
+## Inicio rápido
 
-## Ejecutar
+### iOS
 
-1. Abre `VintageCam.xcodeproj` en Xcode.
-2. En **Signing & Capabilities**, selecciona tu equipo de desarrollo y configura un identificador de paquete disponible.
-3. Conecta y desbloquea el iPhone, acepta la confianza si se solicita y selecciona el dispositivo.
-4. Pulsa **Run**. Puede ser necesario activar el modo de desarrollador en el iPhone.
+Abre `VintageCam.xcodeproj` en Xcode. Selecciona el equipo en **Signing & Capabilities**, conecta y desbloquea el iPhone, elige el dispositivo y pulsa **Run**. Activa el modo de desarrollador si iOS lo solicita.
 
-Para comprobar la compilación sin firma
+Para compilar sin firma desde la raíz
 
 ```bash
 xcodebuild -project VintageCam.xcodeproj -scheme VintageCam \
   -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
 ```
 
-## Usar la app
+### Android
 
-Selecciona una foto o abre la cámara. Elige un filtro, ajusta su intensidad y guarda una copia. El original permanece intacto. Compartir prepara una copia SDR optimizada.
-
-### Importar presets Lightroom
-
-En **Filtros → ⋯ → Importar XMP o DNG**, selecciona uno o varios archivos desde Archivos. Después abre **Presets Lightroom** en el mismo menú para aplicarlos o eliminarlos.
-
-Se admiten XMP y ajustes XMP incrustados en DNG, HEIC, JPEG o TIFF. Una imagen sin ajustes incrustados no contiene un preset recuperable. La conversión aproxima exposición, tonos, color, curvas, grano y viñeta. Los perfiles de cámara, máscaras, geometría y ajustes locales pueden quedar sin aplicar. El resultado puede diferir del revelado de Lightroom.
-
-### Calibrar Vintage original
-
-La tabla incluida procede de una pareja de referencia. Para preparar una candidata con varias parejas independientes, instala Python con `numpy`, `Pillow`, `scipy` y `opencv-python-headless`. Copia `tools/vintage_pairs.example.json`, actualiza las rutas y reserva la última pareja para validación.
-
-```bash
-OPENBLAS_NUM_THREADS=1 python3 tools/calibrate_vintage_multi.py pairs.json candidate.lut \
-  --baseline VintageCam/VintageReference.lut
-```
-
-La herramienta compara el error de color en la pareja reservada y evita sobrescribir archivos. Revisa la candidata visualmente con fotos nuevas antes de sustituir la tabla. No incluyas fotos privadas en el repositorio.
-
-## Estructura
-
-- `VintageCam/` contiene la interfaz, cámara, procesamiento, importación y recursos.
-- `VintageCam.xcodeproj/` contiene el proyecto y esquema de Xcode.
-- `tools/` contiene herramientas de calibración.
-- [Tendencias](TENDENCIAS.md) recoge la inspiración de los estilos.
-- [Análisis adaptativo](ANALISIS_ADAPTATIVO.md) documenta una evaluación anterior.
-
-## Límites
-
-Los estilos son interpretaciones digitales. La fidelidad depende de la iluminación y del archivo de entrada. JPEG se exporta en SDR. La edición produce una foto fija y no conserva componentes Live Photo, profundidad ni notas privadas de cámara. Los efectos y la revisión automática tienen límites y conviene revisar el resultado antes de compartirlo.
-
-## Android
-
-La primera versión nativa está en [android/](android/README.md). Incluye edición de fotos, estilos, captura CameraX y una importación parcial de presets Lightroom.
+Abre `android/` en Android Studio o instala JDK 17 o posterior y Android SDK 37. Desde la raíz
 
 ```bash
 cd android
-./gradlew :app:assembleDebug :app:testDebugUnitTest
+./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 ```
+
+El APK de depuración queda en `android/app/build/outputs/apk/debug/`.
+
+## Uso
+
+Selecciona una foto o abre la cámara. Elige un estilo, ajusta su intensidad y guarda una copia. En iOS puedes importar ajustes compatibles de Lightroom desde archivos XMP o imágenes con XMP incrustado. La conversión es parcial y los ajustes locales de Lightroom pueden quedar fuera.
+
+Los estilos son interpretaciones digitales. La fidelidad depende de la foto y de la iluminación. La exportación puede tener límites de resolución, formato y metadatos según la plataforma.
+
+## Estructura
+
+```text
+VintageCam/          Código y recursos iOS
+VintageCam.xcodeproj/ Proyecto Xcode
+android/             Aplicación Android
+docs/                Arquitectura, guías, investigación y producto
+references/          Datos de referencia versionados
+tools/               Calibración y pruebas auxiliares
+THIRD_PARTY_LICENSES/ Avisos y licencias de terceros
+```
+
+## Verificación
+
+Desde la raíz en macOS
+
+```bash
+python3 tools/test_zoom_quality.py
+python3 tools/test_composition.py
+python3 tools/test_sharpness.py
+python3 tools/test_capture_assistance.py
+```
+
+Consulta [desarrollo](docs/development.md) para pruebas adicionales y preparación de modelos. La evaluación visual en dispositivos físicos sigue siendo necesaria.
+
+## Documentación
+
+- [Índice de documentación](docs/README.md)
+- [Arquitectura](docs/architecture.md)
+- [Motor de imagen y calibración](docs/research/image-engine.md)
+- [Guía de cámara](docs/guides/camera-assistant.md)
+- [Plan de producto](docs/product/roadmap.md)
+- [Licencias de terceros](THIRD_PARTY_LICENSES/)

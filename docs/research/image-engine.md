@@ -54,7 +54,7 @@ La comprobación de LUT compara tablas e interpolación, no imágenes finales. L
 1. Medir tiempos p50/p95 y memoria máxima en teléfonos físicos, con fotos de 12 y 48 MP, temperatura estable y modo ahorro desactivado.
 2. Exportar la misma carta y escenas en ambas plataformas, normalizar a sRGB SDR y comparar ΔE00, percentiles, recorte, orientación y textura. Comparar GPU contra CPU por separado.
 3. Reunir pares autorizados de retratos, noche, interiores y exteriores con diversidad de piel e iluminación.
-4. Aplicar el protocolo de `EVALUACION_CIEGA.md` frente a VSCO y Lightroom, con orden aleatorio, escenas reservadas y condiciones equivalentes. Registrar intervalos de confianza.
+4. Aplicar el protocolo de `blind-evaluation.md` frente a VSCO y Lightroom, con orden aleatorio, escenas reservadas y condiciones equivalentes. Registrar intervalos de confianza.
 5. Validar licencias de datos y código antes de incorporarlos. El código IPOL de grano se publica bajo GPL-3.0-or-later. Esta implementación no incorpora ese código.
 
 Referencias de diseño: [tesis Montmea](https://www.ens-louis-lumiere.fr/wp-content/uploads/2024/02/ENSLL_PHOTO_MONTMEA_2023-Francais-Fev.pdf), [Newson et al.](https://www.ipol.im/pub/art/2017/192/), [Zeng et al.](https://arxiv.org/abs/2009.14468), [Wang et al.](https://openaccess.thecvf.com/content/ICCV2021/papers/Wang_Real-Time_Image_Enhancer_via_Learnable_Spatial-Aware_3D_Lookup_Tables_ICCV_2021_paper.pdf) y [MIT-Adobe FiveK](https://data.csail.mit.edu/graphics/fivek/). No se han incorporado sus conjuntos de datos al producto.

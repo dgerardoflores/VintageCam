@@ -48,7 +48,7 @@ Priorizar P0 antes de ampliar estilos. Medir en dispositivos físicos antes de p
 
 ## Avance de implementación
 
-- VC-01 completada con auditoría de código en AUDITORIA_MOTOR.md. Las mediciones físicas quedan en VC-02 y VC-13.
+- VC-01 completada con auditoría de código en ../research/engine-audit.md. Las mediciones físicas quedan en VC-02 y VC-13.
 - VC-02 parcial. Herramienta de 24 LUT y 729 muestras sintéticas. Falta comparación de exportaciones reales entre plataformas.
 - VC-03 pendiente de más parejas autorizadas e independientes.
 - VC-04 parcial. Android incorpora análisis local de luminancia y protección cromática heurística limitada. Falta validar piel y escenas reales.
@@ -61,7 +61,7 @@ Priorizar P0 antes de ampliar estilos. Medir en dispositivos físicos antes de p
 - VC-12 parcial. Guardado directo Android con progreso y opciones separadas. Falta validar permisos y errores en dispositivos.
 - VC-13 a VC-16 pendientes de medición física, GPU y cámara filtrada Android.
 - VC-17 parcial. Android permite seleccionar metadatos EXIF y ubicación por separado para JPEG SDR. Falta prueba física de exportación y HDR Android.
-- VC-18 parcial. Especificación de eventos en PLAN_COMERCIAL.md. Sin envío de analítica implementado.
+- VC-18 parcial. Especificación de eventos en commercial-plan.md. Sin envío de analítica implementado.
 - VC-19 completada como diseño de experimento y modelo económico local. Precios pendientes de validación comercial.
 - VC-20 y VC-21 pendientes de integración de tiendas y materiales autorizados.
 
