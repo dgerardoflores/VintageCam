@@ -32,21 +32,8 @@ enum ImageEffects {
         }
         let scale = min(extent.width, extent.height)
         if s.halation > 0 {
-            let original = ci
-            let lum = CIVector(x: 0.6378, y: 2.1456, z: 0.2166, w: 0)
-            var glow = ci.applyingFilter("CIColorMatrix", parameters: [
-                "inputRVector": lum, "inputGVector": lum, "inputBVector": lum,
-                "inputBiasVector": CIVector(x: -2.15, y: -2.15, z: -2.15, w: 0)])
-            glow = glow.applyingFilter("CIColorClamp", parameters: [
-                "inputMinComponents": CIVector(x: 0, y: 0, z: 0, w: 0),
-                "inputMaxComponents": CIVector(x: 1, y: 1, z: 1, w: 1)])
-            glow = glow.clampedToExtent().applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: scale*0.009])
-            let h = CGFloat(s.halation)
-            glow = glow.applyingFilter("CIColorMatrix", parameters: [
-                "inputRVector": CIVector(x: 0.32*h, y: 0, z: 0, w: 0),
-                "inputGVector": CIVector(x: 0, y: 0.065*h, z: 0, w: 0),
-                "inputBVector": CIVector(x: 0, y: 0, z: 0.025*h, w: 0)])
-            ci = glow.applyingFilter("CIScreenBlendMode", parameters: [kCIInputBackgroundImageKey: original]).cropped(to: extent)
+            ci = FilmOptics.halation(ci, source: ci, amount: s.halation,
+                                     radius: 0.009, threshold: 0.70)
         }
         if s.bloom > 0 {
             ci = ci.clampedToExtent().applyingFilter("CIBloom", parameters: [

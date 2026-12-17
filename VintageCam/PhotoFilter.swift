@@ -15,6 +15,7 @@ struct ExportOptions {
     var preserveHDR = true
     var preserveMetadata = true
     var preserveLocation = false
+    var socialOptimized = false
 }
 
 struct ExportedPhoto {
@@ -80,11 +81,20 @@ enum PhotoFilter {
         AdaptiveLook.analyze(try open(data).image)
     }
 
-    private static func grade(_ image: CIImage, recipe: EditRecipe, profile: AdaptiveProfile?) -> CIImage {
-        let adaptation = profile ?? (recipe.style == .originalVintage && recipe.intensity > 0
+    static func grade(_ image: CIImage, recipe: EditRecipe, profile: AdaptiveProfile?,
+                              textureScale: CGFloat? = nil) -> CIImage {
+        var adaptation = profile ?? (recipe.style.supportsAdaptive && recipe.intensity > 0
             ? AdaptiveLook.analyze(image) : .fixed)
+        if profile != nil { adaptation.mask?.crop = recipe.crop }
+        if let preset = recipe.lightroom {
+            let scale = textureScale ?? min(2.2, max(0.6, max(image.extent.width, image.extent.height)/3200))
+            let result = LightroomRenderer.apply(image, preset: preset, intensity: recipe.intensity,
+                                                 grain: recipe.settings.grain, textureScale: scale)
+            return ImageEffects.apply(result, settings: recipe.settings)
+        }
         let style = MetalGrade.apply(image, style: recipe.style, intensity: recipe.intensity,
-                                     grain: recipe.settings.grain, adaptive: adaptation)
+                                     grain: recipe.settings.grain, adaptive: adaptation,
+                                     textureScale: textureScale ?? min(2.2, max(0.6, max(image.extent.width, image.extent.height)/3200)))
         return ImageEffects.apply(style, settings: recipe.settings)
     }
 
@@ -106,12 +116,14 @@ enum PhotoFilter {
     static func preview(_ data: Data, recipe: EditRecipe, maxPixelSize: Int = 1500, profile: AdaptiveProfile? = nil) throws -> CGImage {
         try autoreleasepool {
             let source = try open(data)
-            let size = max(source.info.width, source.info.height)
-            let scale = min(1, CGFloat(maxPixelSize) / CGFloat(max(1, size)))
-            let small = source.image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-            let adaptation = profile ?? (recipe.style == .originalVintage && recipe.intensity > 0
+            let framed = recipe.crop.apply(to: source.image)
+            let size = max(framed.extent.width, framed.extent.height)
+            let scale = min(1, CGFloat(maxPixelSize) / max(1, size))
+            let small = framed.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+            let adaptation = profile ?? (recipe.style.supportsAdaptive && recipe.intensity > 0
                 ? AdaptiveLook.analyze(source.image) : .fixed)
-            let image = grade(small, recipe: recipe, profile: adaptation)
+            let textureScale = max(0.35, min(2.2, max(0.6, size/3200)) * scale)
+            let image = grade(small, recipe: recipe, profile: adaptation, textureScale: textureScale)
             let headroom = source.info.hdr ? source.headroom * Float(pow(2, recipe.settings.exposure)) : 1
             let sdr = toSDR(image, headroom: headroom)
             guard let result = MetalGrade.context.createCGImage(sdr, from: sdr.extent.integral,
@@ -155,23 +167,30 @@ enum PhotoFilter {
             let url = FileManager.default.temporaryDirectory
                 .appendingPathComponent(UUID().uuidString).appendingPathExtension(ext)
             do {
-                let noFilter = recipe.style == .unfiltered || recipe.intensity == 0
+                let noFilter = (recipe.lightroom == nil && recipe.style == .unfiltered) || recipe.intensity == 0
                 let sameType = UTType(source.type).map {
                     options.format == .jpeg ? $0.conforms(to: .jpeg) : ($0.conforms(to: .heic) || $0.conforms(to: .heif))
                 } ?? false
                 // El archivo original se conserva byte a byte si no hay cambios ni supresión de datos.
-                if noFilter && recipe.settings == EditSettings() && sameType &&
+                if noFilter && recipe.settings == EditSettings() && recipe.crop.ratio == .original && !options.socialOptimized && sameType &&
                     options.preserveMetadata && options.preserveLocation &&
                     (!source.info.hdr || hdr) {
                     try data.write(to: url, options: .atomic)
                     return ExportedPhoto(url: url, format: options.format, hdr: source.info.hdr)
                 }
-                var image = grade(source.image, recipe: recipe, profile: profile)
+                var image = grade(recipe.crop.apply(to: source.image), recipe: recipe, profile: profile)
                 let headroom = source.info.hdr ? source.headroom * Float(pow(2, recipe.settings.exposure)) : 1
                 if !hdr { image = toSDR(image, headroom: headroom) }
+                if options.socialOptimized {
+                    let scale = min(1, min(1080 / image.extent.width, 1920 / image.extent.height))
+                    if scale < 1 {
+                        image = image.applyingFilter("CILanczosScaleTransform", parameters: [
+                            kCIInputScaleKey: scale, kCIInputAspectRatioKey: 1])
+                    }
+                }
                 image = image.settingProperties(metadata(source.properties, options: options))
                 let qualityKey = CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String)
-                let encodeOptions: [CIImageRepresentationOption: Any] = [qualityKey: 0.98]
+                let encodeOptions: [CIImageRepresentationOption: Any] = [qualityKey: options.socialOptimized ? 0.92 : 0.98]
                 if hdr {
                     guard let pq = CGColorSpace(name: CGColorSpace.itur_2100_PQ) else { throw Failure.encode }
                     try MetalGrade.context.writeHEIF10Representation(of: image, to: url,
@@ -194,9 +213,11 @@ enum PhotoFilter {
 
 enum PhotoStyle: String, CaseIterable, Identifiable, Codable, Sendable {
     case originalVintage, softPortrait, goldenHour, pastelGarden, cocoa, roseFilm
-    case cinemaTeal, nightCity, compactFlash, airyCream, faded2000, silverMono, noir, unfiltered
+    case cinemaTeal, nightCity, compactFlash, polaroid600, airyCream, faded2000, silverMono, noir, unfiltered
+    case golden35, porcelain, nightFlash, instantSoft, chrome80, muted400, tokyoNight, sundayFilm, silverGrain, editorial160
 
     var id: String { rawValue }
+    var supportsAdaptive: Bool { self != .unfiltered }
     var name: String {
         switch self {
         case .unfiltered: return "Sin filtro"
@@ -209,10 +230,21 @@ enum PhotoStyle: String, CaseIterable, Identifiable, Codable, Sendable {
         case .cinemaTeal: return "Cine turquesa"
         case .nightCity: return "Noche urbana"
         case .compactFlash: return "Cámara compacta"
+        case .polaroid600: return "Polaroid 600"
         case .airyCream: return "Crema luminosa"
         case .faded2000: return "Retro 2000"
         case .silverMono: return "Plata B&N"
         case .noir: return "Noir B&N"
+        case .golden35: return "Golden 35"
+        case .porcelain: return "Porcelain"
+        case .nightFlash: return "Night Flash"
+        case .instantSoft: return "Instant Soft"
+        case .chrome80: return "Chrome 80"
+        case .muted400: return "Muted 400"
+        case .tokyoNight: return "Tokyo Night"
+        case .sundayFilm: return "Sunday Film"
+        case .silverGrain: return "Silver Grain"
+        case .editorial160: return "Editorial 160"
         }
     }
     var description: String {
@@ -227,10 +259,21 @@ enum PhotoStyle: String, CaseIterable, Identifiable, Codable, Sendable {
         case .cinemaTeal: return "Sombras azul verdoso y luces cálidas."
         case .nightCity: return "Azules fríos y contraste marcado."
         case .compactFlash: return "Color directo y contraste de cámara compacta."
+        case .polaroid600: return "Color instantáneo cálido, sombras suaves y luz cremosa."
         case .airyCream: return "Luminosidad suave y blancos crema."
         case .faded2000: return "Color nostálgico, grano y negros levantados."
         case .silverMono: return "Blanco y negro con tonos medios suaves."
         case .noir: return "Blanco y negro intenso y viñeta marcada."
+        case .golden35: return "Ámbar luminoso, piel natural y sombras profundas."
+        case .porcelain: return "Retrato suave, blancos limpios y textura delicada."
+        case .nightFlash: return "Flash directo, negros firmes y luces cálidas."
+        case .instantSoft: return "Pasteles instantáneos con luces cremosas."
+        case .chrome80: return "Color intenso, sombras profundas y luces claras."
+        case .muted400: return "Color discreto y negros suaves con detalle."
+        case .tokyoNight: return "Azules fríos y neones magenta en las luces."
+        case .sundayFilm: return "Calidez suave para fotos cotidianas."
+        case .silverGrain: return "Blanco y negro con grano marcado y medios ricos."
+        case .editorial160: return "Retrato editorial limpio y contraste delicado."
         }
     }
     // Colores de muestra mientras se prepara la miniatura de la foto.
@@ -246,40 +289,22 @@ enum PhotoStyle: String, CaseIterable, Identifiable, Codable, Sendable {
         case .cinemaTeal: return 0x368B89
         case .nightCity: return 0x385475
         case .compactFlash: return 0xA79072
+        case .polaroid600: return 0xC08B5E
         case .airyCream: return 0xE4D2B1
         case .faded2000: return 0xB69980
         case .silverMono: return 0x999999
         case .noir: return 0x343434
+        case .golden35: return 0xBD7840
+        case .porcelain: return 0xD5B4A9
+        case .nightFlash: return 0x735754
+        case .instantSoft: return 0xD5B7A0
+        case .chrome80: return 0x45899A
+        case .muted400: return 0x8F8978
+        case .tokyoNight: return 0x605A91
+        case .sundayFilm: return 0xC29263
+        case .silverGrain: return 0x888888
+        case .editorial160: return 0xB3A295
         }
     }
 
-    struct Recipe {
-        var saturation: Float = 1
-        var contrast: Float = 1
-        var lift: Float = 0
-        var exposure: Float = 1
-        var warmth: Float = 0
-        var tint: Float = 0
-        var shadowTeal: Float = 0
-        var highlightGold: Float = 0
-        var grain: Float = 0
-        var vignette: Float = 0
-    }
-    var recipe: Recipe {
-        switch self {
-        case .unfiltered, .originalVintage: return Recipe()
-        case .softPortrait: return Recipe(saturation: 0.91, contrast: 0.94, lift: 0.025, warmth: 0.026, grain: 0.018, vignette: 0.025)
-        case .goldenHour: return Recipe(saturation: 1.10, contrast: 1.04, exposure: 1.025, warmth: 0.065, highlightGold: 0.035, grain: 0.014, vignette: 0.03)
-        case .pastelGarden: return Recipe(saturation: 0.82, contrast: 0.88, lift: 0.045, exposure: 1.045, tint: 0.008, grain: 0.012)
-        case .cocoa: return Recipe(saturation: 0.76, contrast: 1.12, lift: 0.012, warmth: 0.045, grain: 0.038, vignette: 0.09)
-        case .roseFilm: return Recipe(saturation: 0.93, contrast: 0.94, lift: 0.035, warmth: 0.012, tint: 0.025, grain: 0.026, vignette: 0.03)
-        case .cinemaTeal: return Recipe(saturation: 0.92, contrast: 1.15, shadowTeal: 0.065, highlightGold: 0.045, grain: 0.021, vignette: 0.08)
-        case .nightCity: return Recipe(saturation: 1.05, contrast: 1.18, exposure: 0.94, warmth: -0.038, tint: 0.012, shadowTeal: 0.025, grain: 0.028, vignette: 0.10)
-        case .compactFlash: return Recipe(saturation: 1.13, contrast: 1.13, exposure: 1.015, warmth: 0.012, grain: 0.027, vignette: 0.13)
-        case .airyCream: return Recipe(saturation: 0.86, contrast: 0.91, lift: 0.025, exposure: 1.055, warmth: 0.032, grain: 0.009)
-        case .faded2000: return Recipe(saturation: 0.88, contrast: 0.86, lift: 0.055, warmth: 0.023, tint: 0.009, grain: 0.046, vignette: 0.07)
-        case .silverMono: return Recipe(saturation: 0, contrast: 1.02, lift: 0.022, grain: 0.035, vignette: 0.04)
-        case .noir: return Recipe(saturation: 0, contrast: 1.40, grain: 0.043, vignette: 0.16)
-        }
-    }
 }

@@ -1,0 +1,5 @@
+[
+  {"source": "photos/retrato-original.jpg", "reference": "photos/retrato-filtrada.jpg"},
+  {"source": "photos/noche-original.jpg", "reference": "photos/noche-filtrada.jpg"},
+  {"source": "photos/paisaje-original.jpg", "reference": "photos/paisaje-filtrada.jpg"}
+]

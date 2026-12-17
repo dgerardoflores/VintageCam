@@ -2,11 +2,15 @@ import SwiftUI
 import PhotosUI
 import Photos
 import UIKit
+import UniformTypeIdentifiers
 
 struct EditorView: View {
     @AppStorage("adaptiveVintageEnabled") private var adaptiveEnabled = true
     @State private var adaptiveProfile: AdaptiveProfile?
     @AppStorage("favoriteStyles") private var favoriteStorage = "originalVintage"
+    @AppStorage("lightroomPresets") private var presetStorage = "[]"
+    @State private var importingPresets = false
+    @State private var showPresets = false
     @AppStorage("savedLooks") private var lookStorage = "[]"
     @AppStorage("exportFormat") private var exportFormat = ExportFormat.heif.rawValue
     @AppStorage("preserveHDR") private var preserveHDR = true
@@ -19,7 +23,9 @@ struct EditorView: View {
     @State private var originalPreview: UIImage?
     @State private var preview: UIImage?
     @State private var thumbnails: [PhotoStyle: UIImage] = [:]
-    @State private var thumbnailRevision = UUID()
+    @State private var reviewed: QualityReview.Preview?
+    @State private var reviewedRequest: EditRecipe?
+    @State private var reviewedAdaptive = false
     @State private var recipe = EditRecipe()
     @State private var favoritesOnly = false
     @State private var comparing = false
@@ -27,6 +33,10 @@ struct EditorView: View {
     @State private var loading = false
     @State private var rendering = false
     @State private var saving = false
+    @State private var showCamera = false
+    @State private var sharing = false
+    @State private var shareItem: SharedPhoto?
+    @State private var shareURL: URL?
     @State private var revision = UUID()
     @State private var photoID = UUID()
     @State private var previewTask: Task<Void, Never>?
@@ -39,32 +49,62 @@ struct EditorView: View {
     private var favorites: Set<PhotoStyle> {
         Set(favoriteStorage.split(separator: ",").compactMap { PhotoStyle(rawValue: String($0)) })
     }
+    private var presets: [LightroomPreset] {
+        (try? JSONDecoder().decode([LightroomPreset].self, from: Data(presetStorage.utf8))) ?? []
+    }
+    private func storePresets(_ items: [LightroomPreset]) {
+        if let data = try? JSONEncoder().encode(items) { presetStorage = String(decoding: data, as: UTF8.self) }
+    }
+    private func importPresets(_ result: Result<[URL], Error>) {
+        switch result {
+        case .failure(let error):
+            if (error as NSError).code != NSUserCancelledError { notify(error.localizedDescription) }
+        case .success(let urls):
+            var updated = presets
+            var errors: [String] = []
+            var added = 0
+            for url in urls {
+                do {
+                    let preset = try LightroomPreset.read(url)
+                    updated.append(preset)
+                    added += 1
+                } catch { errors.append("\(url.lastPathComponent) · \(error.localizedDescription)") }
+            }
+            storePresets(updated)
+            if !errors.isEmpty {
+                notify("Importados \(added). " + errors.joined(separator: " · "))
+            } else if added > 0 {
+                notify("Se importaron \(added) presets. Disponibles en Mis presets Lightroom.")
+            }
+        }
+    }
     private var looks: [SavedLook] {
         (try? JSONDecoder().decode([SavedLook].self, from: Data(lookStorage.utf8))) ?? []
     }
     private var visibleStyles: [PhotoStyle] {
-        let ordered = [PhotoStyle.originalVintage, .unfiltered] + PhotoStyle.allCases.filter {
-            $0 != .originalVintage && $0 != .unfiltered
+        let ordered = [PhotoStyle.originalVintage, .polaroid600, .unfiltered] + PhotoStyle.allCases.filter {
+            $0 != .originalVintage && $0 != .polaroid600 && $0 != .unfiltered
         }
         return ordered.filter { !favoritesOnly || favorites.contains($0) }
     }
 
     private enum Panel: String, CaseIterable, Identifiable {
-        case filters = "Filtros", adjustments = "Ajustes", export = "Salida"
+        case filters = "Filtros", adjustments = "Ajustes", crop = "Formato", export = "Salida"
         var id: String { rawValue }
         var icon: String {
             switch self {
             case .filters: return "camera.filters"
             case .adjustments: return "slider.horizontal.3"
+            case .crop: return "crop"
             case .export: return "square.and.arrow.up"
             }
         }
     }
 
     @State private var panel: Panel = .filters
-    private let accent = Color(red: 1, green: 0.72, blue: 0.40)
-    private let canvas = Color(red: 0.065, green: 0.067, blue: 0.075)
-    private let surface = Color(red: 0.115, green: 0.119, blue: 0.13)
+    private let accent = Color.white
+    private let canvas = Color(red: 0.045, green: 0.045, blue: 0.05)
+    private let surface = Color(red: 0.105, green: 0.105, blue: 0.115)
 
     var body: some View {
         GeometryReader { geometry in
@@ -91,10 +131,8 @@ struct EditorView: View {
         }
         .onChange(of: recipe) { _, _ in schedulePreview() }
         .onChange(of: adaptiveEnabled) { _, _ in
+            thumbnails = [:]
             schedulePreview()
-            if let original {
-                makeThumbnails(original, id: photoID, profile: adaptiveEnabled ? (adaptiveProfile ?? .fixed) : .fixed)
-            }
         }
         .alert("Guardar estilo", isPresented: $showSaveLook) {
             TextField("Nombre del estilo", text: $lookName)
@@ -102,9 +140,60 @@ struct EditorView: View {
                 .disabled(lookName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             Button("Cancelar", role: .cancel) {}
         }
+        .fileImporter(isPresented: $importingPresets, allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
+            importPresets(result)
+        }
+        .sheet(isPresented: $showPresets) {
+            NavigationStack {
+                List {
+                    if presets.isEmpty {
+                        Text("Importa un archivo XMP o una foto DNG con ajustes Lightroom desde el menú de filtros.")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(presets) { preset in
+                        Button {
+                            recipe.style = .unfiltered
+                            recipe.lightroom = preset
+                            comparing = false
+                            showPresets = false
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(preset.name).foregroundStyle(.primary)
+                                if !preset.unsupported.isEmpty {
+                                    Text("Algunos ajustes no son compatibles")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                    .onDelete { offsets in
+                        var items = presets
+                        items.remove(atOffsets: offsets)
+                        storePresets(items)
+                    }
+                }
+                .navigationTitle("Presets Lightroom")
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Listo") { showPresets = false }
+                    }
+                }
+            }
+        }
         .alert("Vintage Cam", isPresented: $showMessage) {
             Button("OK", role: .cancel) {}
         } message: { Text(message ?? "") }
+        .fullScreenCover(isPresented: $showCamera) {
+            LiveCameraView(recipe: recipe, adaptive: adaptiveEnabled) { data, capturedRecipe in
+                loadCapture(data, recipe: capturedRecipe)
+            }
+        }
+        .sheet(item: $shareItem, onDismiss: {
+            if let shareURL { try? FileManager.default.removeItem(at: shareURL) }
+            shareURL = nil
+        }) { item in
+            ActivitySheet(url: item.url)
+        }
         .sheet(isPresented: $showLooks) {
             NavigationStack {
                 List {
@@ -120,7 +209,7 @@ struct EditorView: View {
                         } label: {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(look.name).foregroundStyle(.primary)
-                                Text(look.recipe.style.name).font(.caption).foregroundStyle(.secondary)
+                                Text(look.recipe.lightroom?.name ?? look.recipe.style.name).font(.caption).foregroundStyle(.secondary)
                             }
                         }
                     }
@@ -144,14 +233,19 @@ struct EditorView: View {
     private var header: some View {
         HStack(spacing: 12) {
             if original != nil {
-                PhotosPicker(selection: $selection, matching: .images, preferredItemEncoding: .current) {
-                    Image(systemName: "photo.on.rectangle")
+                Menu {
+                    PhotosPicker(selection: $selection, matching: .images, preferredItemEncoding: .current) {
+                        Label("Elegir de Fotos", systemImage: "photo")
+                    }
+                    Button { showCamera = true } label: { Label("Abrir cámara", systemImage: "camera") }
+                } label: {
+                    Image(systemName: "plus")
                         .font(.system(size: 19, weight: .semibold))
                         .frame(width: 44, height: 44)
                         .background(surface, in: Circle())
                 }
-                .accessibilityLabel("Cambiar foto")
-                .disabled(loading || saving)
+                .accessibilityLabel("Cambiar foto o abrir cámara")
+                .disabled(loading || saving || sharing)
             } else {
                 Image(systemName: "camera.aperture")
                     .font(.system(size: 24, weight: .medium))
@@ -160,10 +254,23 @@ struct EditorView: View {
                     .background(surface, in: RoundedRectangle(cornerRadius: 13))
             }
             Text("Vintage Cam")
-                .font(.system(size: 21, weight: .semibold, design: .rounded))
+                .font(.system(size: 21, weight: .semibold))
                 .lineLimit(1)
             Spacer(minLength: 4)
             if original != nil {
+                Button {
+                    sharePhoto()
+                } label: {
+                    Group {
+                        if sharing { ProgressView().tint(.white) }
+                        else { Image(systemName: "square.and.arrow.up") }
+                    }
+                    .font(.system(size: 18, weight: .medium))
+                    .frame(width: 44, height: 44)
+                    .background(surface, in: Circle())
+                }
+                .disabled(loading || saving || sharing || rendering || preview == nil || reviewedRequest != recipe || reviewedAdaptive != adaptiveEnabled)
+                .accessibilityLabel("Compartir foto")
                 Button {
                     savePhoto()
                 } label: {
@@ -178,7 +285,7 @@ struct EditorView: View {
                     .frame(minHeight: 44)
                     .background(accent, in: Capsule())
                 }
-                .disabled(loading || saving || preview == nil)
+                .disabled(loading || saving || sharing || rendering || preview == nil || reviewedRequest != recipe || reviewedAdaptive != adaptiveEnabled)
                 .accessibilityLabel("Guardar copia en Fotos")
             }
         }
@@ -191,7 +298,7 @@ struct EditorView: View {
             Spacer(minLength: 12)
             ZStack {
                 RoundedRectangle(cornerRadius: 38)
-                    .fill(LinearGradient(colors: [Color(red: 0.33, green: 0.21, blue: 0.15), surface],
+                    .fill(LinearGradient(colors: [Color(white: 0.25), surface],
                                          startPoint: .topLeading, endPoint: .bottomTrailing))
                     .frame(width: 164, height: 164)
                 Image(systemName: "photo.stack")
@@ -199,9 +306,9 @@ struct EditorView: View {
                     .foregroundStyle(accent)
             }
             .accessibilityHidden(true)
-            Text("Tu estudio vintage")
+            Text("Edita tus fotos")
                 .font(.system(size: 30, weight: .semibold, design: .rounded))
-            Text("Elige una foto y encuentra tu estilo con filtros de película y controles de color.")
+            Text("Color de película, detalles naturales y fotos listas para compartir.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -217,6 +324,12 @@ struct EditorView: View {
                 .padding(.horizontal, 32)
                 .frame(minHeight: 52)
                 .background(accent, in: Capsule())
+            }
+            .disabled(loading)
+            Button { showCamera = true } label: {
+                Label("Abrir cámara", systemImage: "camera")
+                    .font(.headline)
+                    .frame(minHeight: 44)
             }
             .disabled(loading)
             Spacer(minLength: 12)
@@ -273,10 +386,25 @@ struct EditorView: View {
                                 .background(.ultraThinMaterial, in: Circle())
                         }
                         .accessibilityLabel(comparing ? "Cerrar comparación" : "Comparar con original")
+                        .disabled(preview == nil || rendering)
                     }
                     Spacer()
                 }
                 .padding(10)
+                if !comparing && !rendering, let reviewed {
+                    VStack {
+                        Spacer()
+                        HStack {
+                            Image(systemName: reviewed.report.accepted ? "checkmark.shield" : "exclamationmark.shield")
+                            Text(qualityLabel(reviewed))
+                        }
+                        .font(.caption.weight(.medium))
+                        .padding(8)
+                        .background(.regularMaterial, in: Capsule())
+                        .padding(.bottom, 10)
+                        .accessibilityElement(children: .combine)
+                    }
+                }
                 if rendering && !comparing {
                     ProgressView().padding(8).background(.regularMaterial, in: Circle())
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
@@ -290,8 +418,7 @@ struct EditorView: View {
 
     private var editorPanel: some View {
         VStack(spacing: 0) {
-            Capsule().fill(.secondary.opacity(0.45))
-                .frame(width: 34, height: 4).padding(.top, 8).padding(.bottom, 5)
+            Spacer().frame(height: 10)
             HStack(spacing: 4) {
                 ForEach(Panel.allCases) { item in
                     Button {
@@ -302,8 +429,8 @@ struct EditorView: View {
                             .font(.subheadline.weight(panel == item ? .semibold : .medium))
                             .frame(maxWidth: .infinity)
                             .frame(minHeight: 42)
-                            .foregroundStyle(panel == item ? canvas : .secondary)
-                            .background(panel == item ? accent : .clear, in: Capsule())
+                            .foregroundStyle(panel == item ? .white : .secondary)
+                            .background(panel == item ? .white.opacity(0.13) : .clear, in: Capsule())
                     }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(panel == item ? .isSelected : [])
@@ -316,6 +443,7 @@ struct EditorView: View {
                     switch panel {
                     case .filters: stylePicker
                     case .adjustments: adjustments
+                    case .crop: cropSettings
                     case .export: exportSettings
                     }
                 }
@@ -330,8 +458,9 @@ struct EditorView: View {
     private var stylePicker: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text(recipe.style.name).font(.headline)
+                Text(recipe.lightroom?.name ?? recipe.style.name).font(.headline)
                 Spacer()
+                if recipe.lightroom == nil {
                 Button {
                     toggleFavorite(recipe.style)
                 } label: {
@@ -340,7 +469,10 @@ struct EditorView: View {
                         .frame(width: 40, height: 40)
                 }
                 .accessibilityLabel(favorites.contains(recipe.style) ? "Quitar de favoritos" : "Añadir a favoritos")
+                }
                 Menu {
+                    Button { importingPresets = true } label: { Label("Importar XMP o DNG", systemImage: "square.and.arrow.down") }
+                    Button { showPresets = true } label: { Label("Presets Lightroom", systemImage: "slider.horizontal.3") }
                     Button {
                         lookName = ""
                         showSaveLook = true
@@ -361,38 +493,41 @@ struct EditorView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             ScrollView(.horizontal) {
-                HStack(alignment: .top, spacing: 10) {
+                LazyHStack(alignment: .top, spacing: 10) {
                     ForEach(visibleStyles) { item in
                         Button {
+                            recipe.lightroom = nil
                             recipe.style = item
                             comparing = false
                         } label: {
                             VStack(alignment: .leading, spacing: 5) {
                                 ZStack(alignment: .bottomTrailing) {
                                     RoundedRectangle(cornerRadius: 12)
-                                        .fill(Color(red: Double((item.swatch >> 16) & 255) / 255,
-                                                    green: Double((item.swatch >> 8) & 255) / 255,
-                                                    blue: Double(item.swatch & 255) / 255))
-                                    if let thumb = thumbnails[item] {
-                                        Image(uiImage: thumb).resizable().scaledToFill()
+                                        .fill(LinearGradient(colors: palette(item), startPoint: .topLeading, endPoint: .bottomTrailing))
+                                    if let thumbnail = thumbnails[item] {
+                                        Image(uiImage: thumbnail).resizable().scaledToFill()
+                                            .frame(width: 104, height: 64).clipped()
                                     }
-                                    if recipe.style == item {
+                                    if recipe.lightroom == nil && recipe.style == item {
                                         Image(systemName: "checkmark.circle.fill")
                                             .foregroundStyle(accent, canvas).padding(4)
                                     }
                                 }
-                                .frame(width: 96, height: 70)
+                                .frame(width: 104, height: 64)
                                 .clipShape(RoundedRectangle(cornerRadius: 12))
                                 .overlay {
                                     RoundedRectangle(cornerRadius: 12)
-                                        .stroke(recipe.style == item ? accent : .clear, lineWidth: 2)
+                                        .stroke(recipe.lightroom == nil && recipe.style == item ? accent : .clear, lineWidth: 2)
                                 }
-                                Text(item.name).font(.caption.weight(recipe.style == item ? .semibold : .regular))
-                                    .lineLimit(1).frame(width: 96, alignment: .leading)
+                                Text(item.name).font(.caption.weight(recipe.lightroom == nil && recipe.style == item ? .semibold : .regular))
+                                    .lineLimit(1).frame(width: 104, alignment: .leading)
                             }
                         }
                         .buttonStyle(.plain)
-                        .accessibilityAddTraits(recipe.style == item ? .isSelected : [])
+                        .accessibilityAddTraits(recipe.lightroom == nil && recipe.lightroom == nil && recipe.style == item ? .isSelected : [])
+                        .task(id: "\(photoID.uuidString)-\(adaptiveEnabled)-\(item.rawValue)") {
+                            await loadThumbnail(item)
+                        }
                     }
                 }
                 .padding(.vertical, 2)
@@ -409,7 +544,7 @@ struct EditorView: View {
                 if !editing { schedulePreview() }
             }
             .accessibilityLabel("Intensidad del filtro")
-            if recipe.style == .originalVintage {
+            if recipe.lightroom == nil && recipe.style.supportsAdaptive {
                 Toggle("Adaptar a la foto", isOn: $adaptiveEnabled)
                     .font(.subheadline.weight(.medium))
                 if adaptiveEnabled, let adaptiveProfile {
@@ -417,7 +552,52 @@ struct EditorView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
-            Text(recipe.style.description).font(.caption).foregroundStyle(.secondary)
+            if recipe.style == .originalVintage && !MetalGrade.referenceAvailable {
+                Text("La tabla Vintage original no está disponible. Se está usando Polaroid 600.")
+                    .font(.caption).foregroundStyle(.orange)
+            }
+            if let preset = recipe.lightroom {
+                Text(preset.unsupported.isEmpty ? "Preset Lightroom · conversión local aproximada" :
+                    "Conversión parcial. Sin soporte para " + preset.unsupported.prefix(5).joined(separator: ", "))
+                    .font(.caption).foregroundStyle(.secondary)
+            } else {
+                Text(recipe.style.description).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func palette(_ style: PhotoStyle) -> [Color] {
+        let colors: [UInt32]
+        switch style {
+        case .originalVintage: colors = [0x3C291F, 0xA66B47, 0xE2BD8D]
+        case .polaroid600: colors = [0x514032, 0xC49769, 0xF2DCC0]
+        case .softPortrait: colors = [0x6A4948, 0xC99082, 0xF1D5C3]
+        case .goldenHour: colors = [0x754124, 0xD58B43, 0xF6D397]
+        case .pastelGarden: colors = [0x526F61, 0xA6BBA0, 0xE6DEC8]
+        case .cocoa: colors = [0x32241F, 0x79523D, 0xB89572]
+        case .roseFilm: colors = [0x674450, 0xBD8294, 0xE8C3C0]
+        case .cinemaTeal: colors = [0x17484C, 0x4C8E88, 0xDDA576]
+        case .nightCity: colors = [0x222D4B, 0x53658F, 0xAC9AB5]
+        case .compactFlash: colors = [0x524B42, 0xA99278, 0xE8DAC4]
+        case .airyCream: colors = [0x9B8670, 0xD7C2A5, 0xF4E9D4]
+        case .faded2000: colors = [0x5D5664, 0xA89795, 0xD8C8AE]
+        case .silverMono: colors = [0x3E3E3E, 0x929292, 0xE0E0E0]
+        case .noir: colors = [0x111111, 0x555555, 0xB4B4B4]
+        case .golden35: colors = [0x493021, 0xBD7840, 0xF0D29B]
+        case .porcelain: colors = [0x755A58, 0xD5B4A9, 0xF3E4D7]
+        case .nightFlash: colors = [0x30252C, 0x735754, 0xD7A28A]
+        case .instantSoft: colors = [0x796159, 0xD5B7A0, 0xF0DDC7]
+        case .chrome80: colors = [0x243B53, 0x45899A, 0xE2AD64]
+        case .muted400: colors = [0x504C41, 0x8F8978, 0xCBC2A7]
+        case .tokyoNight: colors = [0x24243E, 0x605A91, 0xD18DAE]
+        case .sundayFilm: colors = [0x594333, 0xC29263, 0xE8CD9D]
+        case .silverGrain: colors = [0x242424, 0x888888, 0xD8D8D8]
+        case .editorial160: colors = [0x665C57, 0xB3A295, 0xE5D9C6]
+        case .unfiltered: colors = [0x555E68, 0x959DA4, 0xD2D6D9]
+        }
+        return colors.map { value in
+            Color(red: Double((value >> 16) & 255)/255,
+                  green: Double((value >> 8) & 255)/255, blue: Double(value & 255)/255)
         }
     }
 
@@ -430,6 +610,36 @@ struct EditorView: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var cropSettings: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Formato para Instagram").font(.headline)
+            Picker("Proporción", selection: Binding(get: { recipe.crop.ratio }, set: { ratio in
+                recipe.crop = CropSettings(ratio: ratio)
+            })) {
+                ForEach(SocialRatio.allCases) { ratio in Text(ratio.title).tag(ratio) }
+            }
+            .pickerStyle(.segmented)
+            if recipe.crop.ratio != .original {
+                Text("Posición del recorte").font(.subheadline.weight(.medium))
+                HStack {
+                    Image(systemName: "arrow.left.and.right")
+                    Slider(value: $recipe.crop.x, in: 0...1)
+                        .accessibilityLabel("Posición horizontal")
+                }
+                HStack {
+                    Image(systemName: "arrow.up.and.down")
+                    Slider(value: Binding(get: { 1 - recipe.crop.y }, set: { recipe.crop.y = 1 - $0 }), in: 0...1)
+                        .accessibilityLabel("Posición vertical")
+                }
+                Button("Centrar recorte") { recipe.crop.x = 0.5; recipe.crop.y = 0.5 }
+                    .font(.caption)
+            }
+            Text("Compartir prepara un JPEG de hasta 1080 × 1920 píxeles. Guardar conserva la resolución del recorte.")
+
+                .font(.caption).foregroundStyle(.secondary)
+        }
     }
 
     private var exportSettings: some View {
@@ -542,9 +752,10 @@ struct EditorView: View {
                 info = details
                 adaptiveProfile = profile
                 preview = nil
+                reviewed = nil
+                reviewedRequest = nil
                 thumbnails = [:]
                 comparing = false
-                makeThumbnails(data, id: id, profile: adaptiveEnabled ? profile : .fixed)
                 schedulePreview()
             } catch {
                 guard photoID == id else { return }
@@ -554,23 +765,63 @@ struct EditorView: View {
         }
     }
 
-    @MainActor private func makeThumbnails(_ data: Data, id: UUID, profile: AdaptiveProfile) {
-        let token = UUID()
-        thumbnailRevision = token
+    @MainActor private func loadCapture(_ data: Data, recipe capturedRecipe: EditRecipe) {
+        loading = true
+        previewTask?.cancel()
+        revision = UUID()
+        let id = UUID()
+        photoID = id
         Task {
-            let results = await Task.detached(priority: .utility) {
-                var result: [PhotoStyle: CGImage] = [:]
-                for style in PhotoStyle.allCases {
-                    let recipe = EditRecipe(style: style)
-                    if let thumb = try? PhotoFilter.preview(data, recipe: recipe, maxPixelSize: 180, profile: profile) {
-                        result[style] = thumb
-                    }
-                }
-                return result
-            }.value
-            guard photoID == id, thumbnailRevision == token else { return }
-            thumbnails = results.mapValues { UIImage(cgImage: $0) }
+            defer { if photoID == id { loading = false } }
+            do {
+                let (base, details, profile) = try await Task.detached(priority: .userInitiated) {
+                    (try PhotoFilter.preview(data, recipe: EditRecipe(intensity: 0)),
+                     try PhotoFilter.info(data), try PhotoFilter.analyze(data))
+                }.value
+                guard photoID == id else { return }
+                original = data
+                originalPreview = UIImage(cgImage: base)
+                info = details
+                adaptiveProfile = profile
+                recipe = capturedRecipe
+                preview = nil
+                reviewed = nil
+                reviewedRequest = nil
+                thumbnails = [:]
+                comparing = false
+                panel = .filters
+                schedulePreview()
+            } catch {
+                guard photoID == id else { return }
+                rendering = false
+                notify(error.localizedDescription)
+            }
         }
+    }
+
+    @MainActor private func loadThumbnail(_ style: PhotoStyle) async {
+        guard thumbnails[style] == nil, let original else { return }
+        let id = photoID
+        let adaptive = adaptiveEnabled
+        let profile: AdaptiveProfile = adaptive ? (adaptiveProfile ?? .fixed) : .fixed
+        do {
+            let image = try await ReviewedThumbnailRenderer.shared.render(original, style: style, profile: profile)
+            guard !Task.isCancelled, photoID == id, adaptiveEnabled == adaptive, let image else { return }
+            thumbnails[style] = UIImage(cgImage: image)
+        } catch {
+            // El color de muestra permanece visible si la revisión falla.
+        }
+    }
+
+    private func qualityLabel(_ result: QualityReview.Preview) -> String {
+        if !result.report.accepted {
+            return "Revisa los ajustes · " + result.report.reasons.joined(separator: " ")
+        }
+        if result.recipe != recipe {
+            let percent = Int((result.recipe.intensity * 100).rounded())
+            return "Calidad revisada · intensidad \(percent) %"
+        }
+        return result.report.visionUsed ? "Calidad revisada con Vision" : "Revisión técnica completada"
     }
 
     @MainActor private func schedulePreview() {
@@ -580,16 +831,29 @@ struct EditorView: View {
         revision = id
         let edits = recipe
         let size = interacting ? 900 : 1600
-        let profile: AdaptiveProfile = adaptiveEnabled ? (adaptiveProfile ?? .fixed) : .fixed
+        let adaptive = adaptiveEnabled
+        let profile: AdaptiveProfile = adaptive ? (adaptiveProfile ?? .fixed) : .fixed
+        reviewed = nil
+        reviewedRequest = nil
+        comparing = false
         rendering = true
         previewTask = Task {
             do {
-                try await Task.sleep(nanoseconds: 50_000_000)
-                let image = try await Task.detached(priority: .userInitiated) {
-                    try PhotoFilter.preview(original, recipe: edits, maxPixelSize: size, profile: profile)
-                }.value
+                try await Task.sleep(nanoseconds: 250_000_000)
+                let work = Task.detached(priority: .userInitiated) {
+                    try QualityReview.render(original, recipe: edits, size: size, profile: profile)
+                }
+                let result = try await withTaskCancellationHandler {
+                    try await work.value
+                } onCancel: {
+                    work.cancel()
+                }
                 guard !Task.isCancelled, revision == id else { return }
-                preview = UIImage(cgImage: image)
+                reviewed = result
+                reviewedRequest = edits
+                reviewedAdaptive = adaptive
+                originalPreview = UIImage(cgImage: result.original)
+                preview = result.image.map { UIImage(cgImage: $0) }
                 rendering = false
             } catch {
                 guard !Task.isCancelled, revision == id else { return }
@@ -599,9 +863,33 @@ struct EditorView: View {
         }
     }
 
+    @MainActor private func sharePhoto() {
+        guard let original, let reviewed, reviewed.report.accepted,
+              reviewedRequest == recipe, reviewedAdaptive == adaptiveEnabled, !rendering else { return }
+        let edits = reviewed.recipe
+        let profile: AdaptiveProfile = adaptiveEnabled ? (adaptiveProfile ?? .fixed) : .fixed
+        sharing = true
+        Task {
+            defer { sharing = false }
+            do {
+                let file = try await Task.detached(priority: .userInitiated) {
+                    try PhotoFilter.export(original, recipe: edits,
+                        options: ExportOptions(format: .jpeg, preserveHDR: false,
+                                               preserveMetadata: false, preserveLocation: false, socialOptimized: true),
+                        profile: profile)
+                }.value
+                shareURL = file.url
+                shareItem = SharedPhoto(url: file.url)
+            } catch {
+                notify(error.localizedDescription)
+            }
+        }
+    }
+
     @MainActor private func savePhoto() {
-        guard let original else { return }
-        let edits = recipe
+        guard let original, let reviewed, reviewed.report.accepted,
+              reviewedRequest == recipe, reviewedAdaptive == adaptiveEnabled, !rendering else { return }
+        let edits = reviewed.recipe
         let profile: AdaptiveProfile = adaptiveEnabled ? (adaptiveProfile ?? .fixed) : .fixed
         let options = ExportOptions(format: ExportFormat(rawValue: exportFormat) ?? .heif,
                                     preserveHDR: preserveHDR, preserveMetadata: preserveMetadata,
@@ -630,4 +918,18 @@ struct EditorView: View {
             }
         }
     }
+}
+
+
+private struct SharedPhoto: Identifiable {
+    let id = UUID()
+    let url: URL
+}
+
+private struct ActivitySheet: UIViewControllerRepresentable {
+    let url: URL
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: [url], applicationActivities: nil)
+    }
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }

@@ -22,8 +22,23 @@ struct EditSettings: Codable, Equatable, Sendable {
 
 struct EditRecipe: Codable, Equatable, Sendable {
     var style: PhotoStyle = .originalVintage
+    var lightroom: LightroomPreset? = nil
     var intensity = 1.0
     var settings = EditSettings()
+    var crop = CropSettings()
+}
+
+// Los estilos guardados antes de incorporar el recorte mantienen el encuadre original.
+extension EditRecipe {
+    private enum CodingKeys: String, CodingKey { case style, lightroom, intensity, settings, crop }
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        style = try values.decodeIfPresent(PhotoStyle.self, forKey: .style) ?? .originalVintage
+        lightroom = try values.decodeIfPresent(LightroomPreset.self, forKey: .lightroom)
+        intensity = try values.decodeIfPresent(Double.self, forKey: .intensity) ?? 1
+        settings = try values.decodeIfPresent(EditSettings.self, forKey: .settings) ?? EditSettings()
+        crop = try values.decodeIfPresent(CropSettings.self, forKey: .crop) ?? CropSettings()
+    }
 }
 
 struct SavedLook: Codable, Identifiable, Sendable {
