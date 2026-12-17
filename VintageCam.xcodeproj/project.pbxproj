@@ -7,6 +7,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		000000000000000000000025 /* ImageEffects.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000024 /* ImageEffects.swift */; };
+		000000000000000000000023 /* MetalGrade.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000022 /* MetalGrade.swift */; };
+		000000000000000000000021 /* EditModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000020 /* EditModels.swift */; };
 		000000000000000000000011 /* VintageCamApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000010 /* VintageCamApp.swift */; };
 		000000000000000000000013 /* EditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000012 /* EditorView.swift */; };
 		000000000000000000000015 /* PhotoFilter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000014 /* PhotoFilter.swift */; };
@@ -14,6 +17,9 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		000000000000000000000024 /* ImageEffects.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageEffects.swift; sourceTree = "<group>"; };
+		000000000000000000000022 /* MetalGrade.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetalGrade.swift; sourceTree = "<group>"; };
+		000000000000000000000020 /* EditModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditModels.swift; sourceTree = "<group>"; };
 		000000000000000000000006 /* VintageCam.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; path = VintageCam.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		000000000000000000000010 /* VintageCamApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VintageCamApp.swift; sourceTree = "<group>"; };
 		000000000000000000000012 /* EditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorView.swift; sourceTree = "<group>"; };
@@ -46,6 +52,9 @@
 				000000000000000000000010 /* VintageCamApp.swift */,
 				000000000000000000000012 /* EditorView.swift */,
 				000000000000000000000014 /* PhotoFilter.swift */,
+				000000000000000000000024 /* ImageEffects.swift */,
+				000000000000000000000022 /* MetalGrade.swift */,
+				000000000000000000000020 /* EditModels.swift */,
 				000000000000000000000016 /* Assets.xcassets */,
 			);
 			path = VintageCam;
@@ -125,6 +134,9 @@
 				000000000000000000000011 /* VintageCamApp.swift in Sources */,
 				000000000000000000000013 /* EditorView.swift in Sources */,
 				000000000000000000000015 /* PhotoFilter.swift in Sources */,
+				000000000000000000000025 /* ImageEffects.swift in Sources */,
+				000000000000000000000023 /* MetalGrade.swift in Sources */,
+				000000000000000000000021 /* EditModels.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -154,14 +166,14 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = 455V832NMX;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "Vintage Cam";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Guardar una copia de la foto editada en tu fototeca.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 2.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.gerardoflores.vintagecam;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -175,14 +187,14 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = 455V832NMX;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "Vintage Cam";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Guardar una copia de la foto editada en tu fototeca.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 2.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.gerardoflores.vintagecam;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";

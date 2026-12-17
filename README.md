@@ -11,9 +11,17 @@ App nativa de iPhone en SwiftUI para seleccionar una foto, elegir entre 13 filtr
 
 Requiere iOS 17 o posterior. El identificador de paquete es `com.gerardoflores.vintagecam`. Cámbialo si tu equipo de firma lo necesita.
 
+## Versión 2.0
+
+- Favoritos personalizables y colección de filtros.
+- Ajustes de exposición, brillo, contraste, saturación, calidez, sombras y luces.
+- Grano, viñeta, bloom y halation ajustables.
+- Comparación deslizable y estilos propios guardados en el dispositivo.
+- Motor Metal compilado al iniciar, con respaldo por CPU cuando no está disponible.
+
 ## Uso
 
-Selecciona una foto, elige un estilo en la galería de miniaturas, ajusta la intensidad y pulsa Guardar copia en Fotos. La app solicita permiso para añadir fotos cuando guardas por primera vez. La opción Ver original permite comparar.
+Selecciona una foto, elige un estilo en la galería de miniaturas, ajusta la intensidad y pulsa Guardar copia en Fotos. La app solicita permiso para añadir fotos cuando guardas por primera vez. La opción Comparar antes y después permite arrastrar la línea divisoria.
 
 El filtro se ejecuta en el dispositivo. Convierte la imagen a JPEG sRGB de 8 bits, sin conservar metadatos ni componentes Live Photo/HDR. No elimina marcos que ya estén presentes en la imagen de entrada.
 
