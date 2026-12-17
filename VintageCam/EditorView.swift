@@ -4,6 +4,8 @@ import Photos
 import UIKit
 
 struct EditorView: View {
+    @AppStorage("adaptiveVintageEnabled") private var adaptiveEnabled = true
+    @State private var adaptiveProfile: AdaptiveProfile?
     @AppStorage("favoriteStyles") private var favoriteStorage = "originalVintage"
     @AppStorage("savedLooks") private var lookStorage = "[]"
     @AppStorage("exportFormat") private var exportFormat = ExportFormat.heif.rawValue
@@ -17,6 +19,7 @@ struct EditorView: View {
     @State private var originalPreview: UIImage?
     @State private var preview: UIImage?
     @State private var thumbnails: [PhotoStyle: UIImage] = [:]
+    @State private var thumbnailRevision = UUID()
     @State private var recipe = EditRecipe()
     @State private var favoritesOnly = false
     @State private var comparing = false
@@ -87,6 +90,12 @@ struct EditorView: View {
             if let item { load(item) }
         }
         .onChange(of: recipe) { _, _ in schedulePreview() }
+        .onChange(of: adaptiveEnabled) { _, _ in
+            schedulePreview()
+            if let original {
+                makeThumbnails(original, id: photoID, profile: adaptiveEnabled ? (adaptiveProfile ?? .fixed) : .fixed)
+            }
+        }
         .alert("Guardar estilo", isPresented: $showSaveLook) {
             TextField("Nombre del estilo", text: $lookName)
             Button("Guardar") { saveLook() }
@@ -400,6 +409,14 @@ struct EditorView: View {
                 if !editing { schedulePreview() }
             }
             .accessibilityLabel("Intensidad del filtro")
+            if recipe.style == .originalVintage {
+                Toggle("Adaptar a la foto", isOn: $adaptiveEnabled)
+                    .font(.subheadline.weight(.medium))
+                if adaptiveEnabled, let adaptiveProfile {
+                    Text("Perfil automático · \(adaptiveProfile.scene.rawValue)")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
             Text(recipe.style.description).font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -515,18 +532,19 @@ struct EditorView: View {
             defer { if photoID == id { loading = false } }
             do {
                 guard let data = try await item.loadTransferable(type: Data.self) else { throw PhotoFilter.Failure.decode }
-                let (base, details) = try await Task.detached(priority: .userInitiated) {
+                let (base, details, profile) = try await Task.detached(priority: .userInitiated) {
                     let base = try PhotoFilter.preview(data, recipe: EditRecipe(intensity: 0))
-                    return (base, try PhotoFilter.info(data))
+                    return (base, try PhotoFilter.info(data), try PhotoFilter.analyze(data))
                 }.value
                 guard photoID == id else { return }
                 original = data
                 originalPreview = UIImage(cgImage: base)
                 info = details
+                adaptiveProfile = profile
                 preview = nil
                 thumbnails = [:]
                 comparing = false
-                makeThumbnails(data, id: id)
+                makeThumbnails(data, id: id, profile: adaptiveEnabled ? profile : .fixed)
                 schedulePreview()
             } catch {
                 guard photoID == id else { return }
@@ -536,19 +554,21 @@ struct EditorView: View {
         }
     }
 
-    @MainActor private func makeThumbnails(_ data: Data, id: UUID) {
+    @MainActor private func makeThumbnails(_ data: Data, id: UUID, profile: AdaptiveProfile) {
+        let token = UUID()
+        thumbnailRevision = token
         Task {
             let results = await Task.detached(priority: .utility) {
                 var result: [PhotoStyle: CGImage] = [:]
                 for style in PhotoStyle.allCases {
                     let recipe = EditRecipe(style: style)
-                    if let thumb = try? PhotoFilter.preview(data, recipe: recipe, maxPixelSize: 180) {
+                    if let thumb = try? PhotoFilter.preview(data, recipe: recipe, maxPixelSize: 180, profile: profile) {
                         result[style] = thumb
                     }
                 }
                 return result
             }.value
-            guard photoID == id else { return }
+            guard photoID == id, thumbnailRevision == token else { return }
             thumbnails = results.mapValues { UIImage(cgImage: $0) }
         }
     }
@@ -560,12 +580,13 @@ struct EditorView: View {
         revision = id
         let edits = recipe
         let size = interacting ? 900 : 1600
+        let profile: AdaptiveProfile = adaptiveEnabled ? (adaptiveProfile ?? .fixed) : .fixed
         rendering = true
         previewTask = Task {
             do {
                 try await Task.sleep(nanoseconds: 50_000_000)
                 let image = try await Task.detached(priority: .userInitiated) {
-                    try PhotoFilter.preview(original, recipe: edits, maxPixelSize: size)
+                    try PhotoFilter.preview(original, recipe: edits, maxPixelSize: size, profile: profile)
                 }.value
                 guard !Task.isCancelled, revision == id else { return }
                 preview = UIImage(cgImage: image)
@@ -581,6 +602,7 @@ struct EditorView: View {
     @MainActor private func savePhoto() {
         guard let original else { return }
         let edits = recipe
+        let profile: AdaptiveProfile = adaptiveEnabled ? (adaptiveProfile ?? .fixed) : .fixed
         let options = ExportOptions(format: ExportFormat(rawValue: exportFormat) ?? .heif,
                                     preserveHDR: preserveHDR, preserveMetadata: preserveMetadata,
                                     preserveLocation: preserveMetadata && preserveLocation)
@@ -594,7 +616,7 @@ struct EditorView: View {
             }
             do {
                 let file = try await Task.detached(priority: .userInitiated) {
-                    try PhotoFilter.export(original, recipe: edits, options: options)
+                    try PhotoFilter.export(original, recipe: edits, options: options, profile: profile)
                 }.value
                 defer { try? FileManager.default.removeItem(at: file.url) }
                 try await PHPhotoLibrary.shared().performChanges {
