@@ -1,7 +1,33 @@
 import Foundation
-import CoreGraphics
+import CoreImage
 import ImageIO
 import UniformTypeIdentifiers
+
+enum ExportFormat: String, CaseIterable, Identifiable {
+    case heif, jpeg
+    var id: String { rawValue }
+    var title: String { self == .heif ? "HEIF" : "JPEG" }
+    var fileType: UTType { self == .heif ? .heic : .jpeg }
+}
+
+struct ExportOptions {
+    var format: ExportFormat = .heif
+    var preserveHDR = true
+    var preserveMetadata = true
+    var preserveLocation = false
+}
+
+struct ExportedPhoto {
+    let url: URL
+    let format: ExportFormat
+    let hdr: Bool
+}
+
+struct PhotoInfo {
+    let width: Int
+    let height: Int
+    let hdr: Bool
+}
 
 enum PhotoFilter {
     enum Failure: LocalizedError {
@@ -10,125 +36,162 @@ enum PhotoFilter {
             switch self {
             case .decode: return "No se pudo abrir la imagen."
             case .render: return "No se pudo procesar la imagen."
-            case .encode: return "No se pudo guardar el JPEG."
+            case .encode: return "No se pudo exportar en ese formato. Prueba JPEG o desactiva HDR."
             }
         }
     }
+    private static let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
+    private static let p3 = CGColorSpace(name: CGColorSpace.displayP3)!
 
-    // Orientación EXIF y resolución original. JPEG sRGB de 8 bits.
-    static func render(_ data: Data, strength: Double, preview: Bool, style: PhotoStyle = .originalVintage, maxPixelSize: Int? = nil, settings: EditSettings = EditSettings()) throws -> Data {
+    private struct Source {
+        let image: CIImage
+        let info: PhotoInfo
+        let properties: [String: Any]
+        let headroom: Float
+        let type: String
+    }
+
+    private static func open(_ data: Data) throws -> Source {
+        let readOptions: [CIImageOption: Any] = [
+            .applyOrientationProperty: true, .expandToHDR: true, .cacheImmediately: false]
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let raw = CIImage(data: data, options: readOptions),
+              !raw.extent.isEmpty, !raw.extent.isInfinite else { throw Failure.decode }
+        let properties = (CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any]) ?? [:]
+        let width = Int(raw.extent.width.rounded()), height = Int(raw.extent.height.rounded())
+        var headroom: Float = 0
+        if #available(iOS 18, macOS 15, *) { headroom = raw.contentHeadroom }
+        let appleMap = CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, 0, kCGImageAuxiliaryDataTypeHDRGainMap) != nil
+        var isoMap = false
+        if #available(iOS 18, macOS 15, *) {
+            isoMap = CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, 0, kCGImageAuxiliaryDataTypeISOGainMap) != nil
+        }
+        let hdr = headroom > 1.01 || appleMap || isoMap
+        let extent = raw.extent
+        let image = raw.transformed(by: CGAffineTransform(translationX: -extent.minX, y: -extent.minY))
+        return Source(image: image, info: PhotoInfo(width: width, height: height, hdr: hdr),
+                      properties: properties, headroom: headroom > 1.01 ? headroom : (hdr ? 2 : 1),
+                      type: (CGImageSourceGetType(source) as String?) ?? "")
+    }
+
+    static func info(_ data: Data) throws -> PhotoInfo { try open(data).info }
+
+    private static func grade(_ image: CIImage, recipe: EditRecipe) -> CIImage {
+        let style = MetalGrade.apply(image, style: recipe.style, intensity: recipe.intensity,
+                                     grain: recipe.settings.grain)
+        return ImageEffects.apply(style, settings: recipe.settings)
+    }
+
+    private static func toSDR(_ image: CIImage, headroom: Float) -> CIImage {
+        guard headroom > 1.01 else { return image }
+        if #available(iOS 18, macOS 15, *) {
+            return image.applyingFilter("CIToneMapHeadroom", parameters: [
+                "inputSourceHeadroom": headroom, "inputTargetHeadroom": 1]).cropped(to: image.extent)
+        }
+        // iOS 17 no dispone de CIToneMapHeadroom. Reducimos la señal extendida.
+        let scale = CGFloat(1 / headroom)
+        return image.applyingFilter("CIColorMatrix", parameters: [
+            "inputRVector": CIVector(x: scale, y: 0, z: 0, w: 0),
+            "inputGVector": CIVector(x: 0, y: scale, z: 0, w: 0),
+            "inputBVector": CIVector(x: 0, y: 0, z: scale, w: 0)])
+    }
+
+    // Vista previa reducida, sin comprimir ni reservar un bitmap de tamaño completo.
+    static func preview(_ data: Data, recipe: EditRecipe, maxPixelSize: Int = 1500) throws -> CGImage {
         try autoreleasepool {
-            guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-                  let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-                  let width = props[kCGImagePropertyPixelWidth] as? Int,
-                  let height = props[kCGImagePropertyPixelHeight] as? Int else { throw Failure.decode }
-            let size = min(maxPixelSize ?? (preview ? 1400 : max(width, height)), max(width, height))
-            let options: [CFString: Any] = [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceThumbnailMaxPixelSize: size
-            ]
-            guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
-                  let space = CGColorSpace(name: CGColorSpace.sRGB) else { throw Failure.decode }
-            let w = image.width, h = image.height
-            let info = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
-            guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
-                                      bytesPerRow: w * 4, space: space, bitmapInfo: info),
-                  let data = ctx.data else { throw Failure.render }
-            ctx.setFillColor(CGColor(gray: 1, alpha: 1))
-            ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
-            ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-            let pixels = data.bindMemory(to: UInt8.self, capacity: w * h * 4)
-            let amount = Float(max(0, min(1, strength)))
-            let accelerated = MetalGrade.apply(pixels, width: w, height: h, style: style,
-                                                intensity: amount, grain: Float(settings.grain))
-            if !accelerated {
-                // Un fallo a mitad de un bloque puede haber modificado píxeles.
-                ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-            if style != .originalVintage {
-                grade(pixels, width: w, height: h, amount: amount, recipe: style.recipe, grainScale: Float(settings.grain))
-            } else {
-            var seed: UInt32 = 123456789
-            for y in 0..<h {
-                let dy = (Float(y) / Float(h) - 0.5) * 2
-                for x in 0..<w {
-                    let k = (y * w + x) * 4
-                    let r = Float(pixels[k]) / 255, g = Float(pixels[k+1]) / 255, b = Float(pixels[k+2]) / 255
-                    let l = 0.2126*r + 0.7152*g + 0.0722*b
-                    let mid = 1 - abs(2*l - 1)
-                    seed ^= seed << 13
-                    seed ^= seed >> 17
-                    seed ^= seed << 5
-                    let grain = (Float(seed & 65535) / 65535 - 0.5) * 0.040 * Float(settings.grain)
-                    let dx = (Float(x) / Float(w) - 0.5) * 2
-                    let edge = max(0, (dx*dx + dy*dy - 0.55) / 1.45)
-                    let vignette = 1 - 0.06 * edge * edge
-                    func channel(_ c: Float, _ lift: Float, _ warm: Float) -> UInt8 {
-                        let muted = l + (c-l)*0.84
-                        let faded = (muted*0.91 + lift + warm*(0.55 + 0.45*mid)) * vignette
-                        let value = c + amount*(faded - c + grain)
-                        return UInt8(max(0, min(255, Int(value*255 + 0.5))))
-                    }
-                    pixels[k] = channel(r, 0.047, 0.033)
-                    pixels[k+1] = channel(g, 0.037, 0.010)
-                    pixels[k+2] = channel(b, 0.029, -0.021)
-                }
+            let source = try open(data)
+            let size = max(source.info.width, source.info.height)
+            let scale = min(1, CGFloat(maxPixelSize) / CGFloat(max(1, size)))
+            let small = source.image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+            let image = grade(small, recipe: recipe)
+            let headroom = source.info.hdr ? source.headroom * Float(pow(2, recipe.settings.exposure)) : 1
+            let sdr = toSDR(image, headroom: headroom)
+            guard let result = MetalGrade.context.createCGImage(sdr, from: sdr.extent.integral,
+                                                                 format: .RGBA8, colorSpace: sRGB) else {
+                throw Failure.render
             }
-            }
-            }
-            guard let base = ctx.makeImage() else { throw Failure.render }
-            let result = try ImageEffects.apply(base, settings: settings, space: space)
-            let output = NSMutableData()
-            guard let writer = CGImageDestinationCreateWithData(output, UTType.jpeg.identifier as CFString, 1, nil) else {
-                throw Failure.encode
-            }
-            CGImageDestinationAddImage(writer, result, [kCGImageDestinationLossyCompressionQuality: 0.95] as CFDictionary)
-            guard CGImageDestinationFinalize(writer) else { throw Failure.encode }
-            return output as Data
+            return result
         }
     }
 
-    private static func grade(_ pixels: UnsafeMutablePointer<UInt8>, width: Int, height: Int,
-                              amount: Float, recipe p: PhotoStyle.Recipe, grainScale: Float) {
-        var seed: UInt32 = 987654321
-        for y in 0..<height {
-            let dy = (Float(y) / Float(height) - 0.5) * 2
-            for x in 0..<width {
-                let k = (y * width + x) * 4
-                let r = Float(pixels[k]) / 255, g = Float(pixels[k+1]) / 255, b = Float(pixels[k+2]) / 255
-                let l = 0.2126*r + 0.7152*g + 0.0722*b
-                let shadow = (1-l)*(1-l)
-                let highlight = l*l
-                let dx = (Float(x) / Float(width) - 0.5) * 2
-                let edge = max(0, (dx*dx + dy*dy - 0.40) / 1.60)
-                let v = 1 - p.vignette * edge * edge
-                seed ^= seed << 13
-                seed ^= seed >> 17
-                seed ^= seed << 5
-                let noise = (Float(seed & 65535) / 65535 - 0.5) * p.grain * grainScale
-                let warm = p.warmth * (0.55 + 0.45*l)
-                func channel(_ c: Float, _ cast: Float) -> UInt8 {
-                    let sat = l + (c-l)*p.saturation
-                    let toned = (((sat*p.exposure - 0.5)*p.contrast + 0.5 + p.lift + cast)*v) + noise
-                    let out = c + amount*(toned-c)
-                    return UInt8(max(0, min(255, Int(out*255 + 0.5))))
+    // Solo se copian campos conocidos. Las notas privadas de la cámara se omiten.
+    private static func metadata(_ properties: [String: Any], options: ExportOptions) -> [String: Any] {
+        var output: [String: Any] = [kCGImagePropertyOrientation as String: 1]
+        guard options.preserveMetadata else { return output }
+        func selected(_ key: CFString, keys: [CFString]) {
+            guard let dict = properties[key as String] as? [String: Any] else { return }
+            let allowed = Set(keys.map { $0 as String })
+            let filtered = dict.filter { allowed.contains($0.key) }
+            if !filtered.isEmpty { output[key as String] = filtered }
+        }
+        selected(kCGImagePropertyTIFFDictionary, keys: [
+            kCGImagePropertyTIFFMake, kCGImagePropertyTIFFModel, kCGImagePropertyTIFFDateTime,
+            kCGImagePropertyTIFFArtist, kCGImagePropertyTIFFCopyright])
+        selected(kCGImagePropertyExifDictionary, keys: [
+            kCGImagePropertyExifDateTimeOriginal, kCGImagePropertyExifDateTimeDigitized,
+            kCGImagePropertyExifExposureTime, kCGImagePropertyExifFNumber,
+            kCGImagePropertyExifISOSpeedRatings, kCGImagePropertyExifFocalLength,
+            kCGImagePropertyExifExposureBiasValue, kCGImagePropertyExifFlash,
+            kCGImagePropertyExifLensModel, kCGImagePropertyExifWhiteBalance])
+        if options.preserveLocation, let gps = properties[kCGImagePropertyGPSDictionary as String] {
+            output[kCGImagePropertyGPSDictionary as String] = gps
+        }
+        return output
+    }
+
+    static func export(_ data: Data, recipe: EditRecipe, options: ExportOptions) throws -> ExportedPhoto {
+        try autoreleasepool {
+            let source = try open(data)
+            let hdr = source.info.hdr && options.preserveHDR && options.format == .heif
+            let ext = options.format == .heif ? "heic" : "jpg"
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent(UUID().uuidString).appendingPathExtension(ext)
+            do {
+                let noFilter = recipe.style == .unfiltered || recipe.intensity == 0
+                let sameType = UTType(source.type).map {
+                    options.format == .jpeg ? $0.conforms(to: .jpeg) : ($0.conforms(to: .heic) || $0.conforms(to: .heif))
+                } ?? false
+                // El archivo original se conserva byte a byte si no hay cambios ni supresión de datos.
+                if noFilter && recipe.settings == EditSettings() && sameType &&
+                    options.preserveMetadata && options.preserveLocation &&
+                    (!source.info.hdr || hdr) {
+                    try data.write(to: url, options: .atomic)
+                    return ExportedPhoto(url: url, format: options.format, hdr: source.info.hdr)
                 }
-                pixels[k] = channel(r, warm + p.tint*0.5 - p.shadowTeal*shadow + p.highlightGold*highlight)
-                pixels[k+1] = channel(g, p.shadowTeal*shadow*0.35 - p.tint*0.5 + p.highlightGold*highlight*0.4)
-                pixels[k+2] = channel(b, -warm + p.tint*0.5 + p.shadowTeal*shadow*0.5 - p.highlightGold*highlight)
+                var image = grade(source.image, recipe: recipe)
+                let headroom = source.info.hdr ? source.headroom * Float(pow(2, recipe.settings.exposure)) : 1
+                if !hdr { image = toSDR(image, headroom: headroom) }
+                image = image.settingProperties(metadata(source.properties, options: options))
+                let qualityKey = CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String)
+                let encodeOptions: [CIImageRepresentationOption: Any] = [qualityKey: 0.98]
+                if hdr {
+                    guard let pq = CGColorSpace(name: CGColorSpace.itur_2100_PQ) else { throw Failure.encode }
+                    try MetalGrade.context.writeHEIF10Representation(of: image, to: url,
+                                                                     colorSpace: pq, options: encodeOptions)
+                } else if options.format == .heif {
+                    try MetalGrade.context.writeHEIFRepresentation(of: image, to: url, format: .RGBA8,
+                                                                   colorSpace: p3, options: encodeOptions)
+                } else {
+                    try MetalGrade.context.writeJPEGRepresentation(of: image, to: url,
+                                                                   colorSpace: sRGB, options: encodeOptions)
+                }
+                return ExportedPhoto(url: url, format: options.format, hdr: hdr)
+            } catch {
+                try? FileManager.default.removeItem(at: url)
+                throw error
             }
         }
     }
-
 }
 
 enum PhotoStyle: String, CaseIterable, Identifiable, Codable, Sendable {
     case originalVintage, softPortrait, goldenHour, pastelGarden, cocoa, roseFilm
-    case cinemaTeal, nightCity, compactFlash, airyCream, faded2000, silverMono, noir
+    case cinemaTeal, nightCity, compactFlash, airyCream, faded2000, silverMono, noir, unfiltered
 
     var id: String { rawValue }
     var name: String {
         switch self {
+        case .unfiltered: return "Sin filtro"
         case .originalVintage: return "Vintage original"
         case .softPortrait: return "Retrato suave"
         case .goldenHour: return "Luz dorada"
@@ -146,6 +209,7 @@ enum PhotoStyle: String, CaseIterable, Identifiable, Codable, Sendable {
     }
     var description: String {
         switch self {
+        case .unfiltered: return "Conserva los colores de la imagen."
         case .originalVintage: return "Cálido, grano fino y negros suaves."
         case .softPortrait: return "Piel cálida y contraste delicado."
         case .goldenHour: return "Ámbar y luz cálida para viajes y atardeceres."
@@ -164,6 +228,7 @@ enum PhotoStyle: String, CaseIterable, Identifiable, Codable, Sendable {
     // Colores de muestra mientras se prepara la miniatura de la foto.
     var swatch: UInt32 {
         switch self {
+        case .unfiltered: return 0xB6B6B6
         case .originalVintage: return 0xA56E48
         case .softPortrait: return 0xD4A18A
         case .goldenHour: return 0xDA963C
@@ -194,7 +259,7 @@ enum PhotoStyle: String, CaseIterable, Identifiable, Codable, Sendable {
     }
     var recipe: Recipe {
         switch self {
-        case .originalVintage: return Recipe()
+        case .unfiltered, .originalVintage: return Recipe()
         case .softPortrait: return Recipe(saturation: 0.91, contrast: 0.94, lift: 0.025, warmth: 0.026, grain: 0.018, vignette: 0.025)
         case .goldenHour: return Recipe(saturation: 1.10, contrast: 1.04, exposure: 1.025, warmth: 0.065, highlightGold: 0.035, grain: 0.014, vignette: 0.03)
         case .pastelGarden: return Recipe(saturation: 0.82, contrast: 0.88, lift: 0.045, exposure: 1.045, tint: 0.008, grain: 0.012)

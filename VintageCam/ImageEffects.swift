@@ -1,19 +1,11 @@
 import CoreImage
-import Metal
 import CoreGraphics
 
 enum ImageEffects {
-    private static let context: CIContext = {
-        if let device = MTLCreateSystemDefaultDevice() {
-            return CIContext(mtlDevice: device, options: [.cacheIntermediates: false])
-        }
-        return CIContext(options: [.cacheIntermediates: false])
-    }()
-
-    static func apply(_ image: CGImage, settings s: EditSettings, space: CGColorSpace) throws -> CGImage {
+    static func apply(_ image: CIImage, settings s: EditSettings) -> CIImage {
         guard s.hasImageEffects else { return image }
-        let extent = CGRect(x: 0, y: 0, width: image.width, height: image.height)
-        var ci = CIImage(cgImage: image)
+        let extent = image.extent
+        var ci = image
         func filter(_ name: String, _ values: [String: Any]) {
             ci = ci.applyingFilter(name, parameters: values).cropped(to: extent)
         }
@@ -63,9 +55,6 @@ enum ImageEffects {
         if s.vignette > 0 {
             filter("CIVignette", [kCIInputRadiusKey: scale*0.72, kCIInputIntensityKey: s.vignette*0.8])
         }
-        guard let result = context.createCGImage(ci, from: extent, format: .RGBA8, colorSpace: space) else {
-            throw PhotoFilter.Failure.render
-        }
-        return result
+        return ci.cropped(to: extent)
     }
 }
