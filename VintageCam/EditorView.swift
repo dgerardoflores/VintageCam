@@ -46,249 +46,395 @@ struct EditorView: View {
         return ordered.filter { !favoritesOnly || favorites.contains($0) }
     }
 
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 18) {
-                    photoView
-                    PhotosPicker(selection: $selection, matching: .images, preferredItemEncoding: .current) {
-                        Label("Seleccionar foto", systemImage: "photo")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(loading || saving)
-                    if original != nil {
-                        stylePicker
-                        HStack {
-                            Text("Intensidad").font(.headline)
-                            Spacer()
-                            Text("\(Int(recipe.intensity * 100)) %").monospacedDigit().foregroundStyle(.secondary)
-                        }
-                        Slider(value: $recipe.intensity, in: 0...1, step: 0.01) { editing in
-                            interacting = editing
-                            if !editing { schedulePreview() }
-                        }
-                            .accessibilityLabel("Intensidad del filtro")
-                        adjustments
-                        exportSettings
-                        HStack {
-                            Button {
-                                lookName = ""
-                                showSaveLook = true
-                            } label: {
-                                Label("Guardar estilo", systemImage: "bookmark")
-                            }
-                            Spacer()
-                            Button {
-                                showLooks = true
-                            } label: {
-                                Label("Mis estilos", systemImage: "books.vertical")
-                            }
-                        }
-                        .buttonStyle(.bordered)
-                        Button {
-                            savePhoto()
-                        } label: {
-                            Label("Guardar copia en Fotos", systemImage: "square.and.arrow.down")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent)
-                    }
-                }
-                .padding()
-                .disabled(saving)
-            }
-            .navigationTitle("Vintage Cam")
-            .onChange(of: selection) { _, item in
-                if let item { load(item) }
-            }
-            .onChange(of: recipe) { _, _ in schedulePreview() }
-            .alert("Guardar estilo", isPresented: $showSaveLook) {
-                TextField("Nombre del estilo", text: $lookName)
-                Button("Guardar") { saveLook() }
-                    .disabled(lookName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                Button("Cancelar", role: .cancel) {}
-            }
-            .alert("Vintage Cam", isPresented: $showMessage) {
-                Button("OK", role: .cancel) {}
-            } message: { Text(message ?? "") }
-            .sheet(isPresented: $showLooks) {
-                NavigationStack {
-                    List {
-                        if looks.isEmpty {
-                            Text("Guarda un estilo para reutilizarlo en otras fotos.")
-                                .foregroundStyle(.secondary)
-                        }
-                        ForEach(looks) { look in
-                            Button {
-                                recipe = look.recipe
-                                comparing = false
-                                showLooks = false
-                            } label: {
-                                VStack(alignment: .leading) {
-                                    Text(look.name).foregroundStyle(.primary)
-                                    Text(look.recipe.style.name).font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                        .onDelete { offsets in
-                            var updated = looks
-                            updated.remove(atOffsets: offsets)
-                            storeLooks(updated)
-                        }
-                    }
-                    .navigationTitle("Mis estilos")
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Listo") { showLooks = false }
-                        }
-                    }
-                }
+    private enum Panel: String, CaseIterable, Identifiable {
+        case filters = "Filtros", adjustments = "Ajustes", export = "Salida"
+        var id: String { rawValue }
+        var icon: String {
+            switch self {
+            case .filters: return "camera.filters"
+            case .adjustments: return "slider.horizontal.3"
+            case .export: return "square.and.arrow.up"
             }
         }
     }
 
-    private var photoView: some View {
-        VStack(spacing: 8) {
-            GeometryReader { geo in
-                ZStack {
-                    RoundedRectangle(cornerRadius: 20).fill(Color.secondary.opacity(0.10))
-                    if let preview, let originalPreview {
-                        Image(uiImage: comparing ? originalPreview : preview)
-                            .resizable().scaledToFit()
-                            .frame(width: geo.size.width, height: geo.size.height)
-                        if comparing {
-                            Image(uiImage: preview).resizable().scaledToFit()
-                                .frame(width: geo.size.width, height: geo.size.height)
-                                .mask(alignment: .leading) {
-                                    Rectangle().frame(width: geo.size.width * split)
-                                }
-                            let x = geo.size.width * split
-                            Rectangle().fill(.white).frame(width: 2)
-                                .position(x: x, y: geo.size.height / 2)
-                            Image(systemName: "arrow.left.and.right")
-                                .font(.caption.bold()).foregroundStyle(.black)
-                                .padding(9).background(.white, in: Circle())
-                                .position(x: x, y: geo.size.height / 2)
-                            Color.clear.contentShape(Rectangle())
-                                .gesture(DragGesture(minimumDistance: 0).onChanged { value in
-                                    split = min(1, max(0, value.location.x / max(1, geo.size.width)))
-                                })
-                        }
-                    } else if loading {
-                        ProgressView("Abriendo foto…")
-                    } else {
-                        ContentUnavailableView("Tu foto vintage", systemImage: "photo.on.rectangle",
-                            description: Text("Selecciona una imagen de tu fototeca."))
+    @State private var panel: Panel = .filters
+    private let accent = Color(red: 1, green: 0.72, blue: 0.40)
+    private let canvas = Color(red: 0.065, green: 0.067, blue: 0.075)
+    private let surface = Color(red: 0.115, green: 0.119, blue: 0.13)
+
+    var body: some View {
+        GeometryReader { geometry in
+            VStack(spacing: 0) {
+                header
+                if original == nil {
+                    welcome
+                } else {
+                    photoView
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 10)
+                    editorPanel
+                        .frame(height: min(360, max(210, geometry.size.height * 0.40)))
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .background(canvas.ignoresSafeArea())
+        .preferredColorScheme(.dark)
+        .tint(accent)
+        .onChange(of: selection) { _, item in
+            if let item { load(item) }
+        }
+        .onChange(of: recipe) { _, _ in schedulePreview() }
+        .alert("Guardar estilo", isPresented: $showSaveLook) {
+            TextField("Nombre del estilo", text: $lookName)
+            Button("Guardar") { saveLook() }
+                .disabled(lookName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            Button("Cancelar", role: .cancel) {}
+        }
+        .alert("Vintage Cam", isPresented: $showMessage) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(message ?? "") }
+        .sheet(isPresented: $showLooks) {
+            NavigationStack {
+                List {
+                    if looks.isEmpty {
+                        Text("Guarda un estilo para reutilizarlo en otras fotos.")
+                            .foregroundStyle(.secondary)
                     }
-                    if rendering && !comparing {
-                        ProgressView().padding(8).background(.regularMaterial, in: Circle())
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                            .padding(10)
+                    ForEach(looks) { look in
+                        Button {
+                            recipe = look.recipe
+                            comparing = false
+                            showLooks = false
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(look.name).foregroundStyle(.primary)
+                                Text(look.recipe.style.name).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .onDelete { offsets in
+                        var updated = looks
+                        updated.remove(atOffsets: offsets)
+                        storeLooks(updated)
                     }
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 20))
+                .navigationTitle("Mis estilos")
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Listo") { showLooks = false }
+                    }
+                }
             }
-            .frame(height: 320)
+            .presentationDetents([.medium, .large])
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 12) {
+            if original != nil {
+                PhotosPicker(selection: $selection, matching: .images, preferredItemEncoding: .current) {
+                    Image(systemName: "photo.on.rectangle")
+                        .font(.system(size: 19, weight: .semibold))
+                        .frame(width: 44, height: 44)
+                        .background(surface, in: Circle())
+                }
+                .accessibilityLabel("Cambiar foto")
+                .disabled(loading || saving)
+            } else {
+                Image(systemName: "camera.aperture")
+                    .font(.system(size: 24, weight: .medium))
+                    .foregroundStyle(accent)
+                    .frame(width: 42, height: 42)
+                    .background(surface, in: RoundedRectangle(cornerRadius: 13))
+            }
+            Text("Vintage Cam")
+                .font(.system(size: 21, weight: .semibold, design: .rounded))
+                .lineLimit(1)
+            Spacer(minLength: 4)
             if original != nil {
                 Button {
-                    comparing.toggle()
+                    savePhoto()
                 } label: {
-                    Label(comparing ? "Cerrar comparación" : "Comparar antes y después",
-                          systemImage: "rectangle.split.2x1")
+                    HStack(spacing: 6) {
+                        if saving { ProgressView().tint(canvas) }
+                        else { Image(systemName: "square.and.arrow.down") }
+                        Text("Guardar")
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(canvas)
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 44)
+                    .background(accent, in: Capsule())
                 }
-                .font(.subheadline)
-                if comparing {
-                    Text("Arrastra la línea para comparar.").font(.caption).foregroundStyle(.secondary)
-                }
+                .disabled(loading || saving || preview == nil)
+                .accessibilityLabel("Guardar copia en Fotos")
             }
         }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+    }
+
+    private var welcome: some View {
+        VStack(spacing: 18) {
+            Spacer(minLength: 12)
+            ZStack {
+                RoundedRectangle(cornerRadius: 38)
+                    .fill(LinearGradient(colors: [Color(red: 0.33, green: 0.21, blue: 0.15), surface],
+                                         startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .frame(width: 164, height: 164)
+                Image(systemName: "photo.stack")
+                    .font(.system(size: 68, weight: .ultraLight))
+                    .foregroundStyle(accent)
+            }
+            .accessibilityHidden(true)
+            Text("Tu estudio vintage")
+                .font(.system(size: 30, weight: .semibold, design: .rounded))
+            Text("Elige una foto y encuentra tu estilo con filtros de película y controles de color.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 310)
+            PhotosPicker(selection: $selection, matching: .images, preferredItemEncoding: .current) {
+                HStack {
+                    if loading { ProgressView().tint(canvas) }
+                    else { Image(systemName: "photo") }
+                    Text(loading ? "Abriendo…" : "Elegir foto")
+                }
+                .font(.headline)
+                .foregroundStyle(canvas)
+                .padding(.horizontal, 32)
+                .frame(minHeight: 52)
+                .background(accent, in: Capsule())
+            }
+            .disabled(loading)
+            Spacer(minLength: 12)
+            Label("Edición local · calidad original", systemImage: "lock.shield")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.bottom, 16)
+        }
+        .padding(.horizontal, 24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var photoView: some View {
+        GeometryReader { geo in
+            ZStack {
+                RoundedRectangle(cornerRadius: 22).fill(surface)
+                if let base = originalPreview {
+                    Image(uiImage: comparing ? base : (preview ?? base))
+                        .resizable().scaledToFit()
+                        .frame(width: geo.size.width, height: geo.size.height)
+                    if comparing, let preview {
+                        Image(uiImage: preview).resizable().scaledToFit()
+                            .frame(width: geo.size.width, height: geo.size.height)
+                            .mask(alignment: .leading) {
+                                Rectangle().frame(width: geo.size.width * split)
+                            }
+                        Rectangle().fill(.white).frame(width: 2)
+                            .position(x: geo.size.width * split, y: geo.size.height / 2)
+                        Image(systemName: "arrow.left.and.right")
+                            .font(.caption.bold()).foregroundStyle(.black)
+                            .padding(9).background(.white, in: Circle())
+                            .position(x: geo.size.width * split, y: geo.size.height / 2)
+                        Color.clear.contentShape(Rectangle())
+                            .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                                split = min(1, max(0, value.location.x / max(1, geo.size.width)))
+                            })
+                    }
+                }
+                VStack {
+                    HStack {
+                        if comparing {
+                            Text("Arrastra para comparar")
+                                .font(.caption.weight(.medium))
+                                .padding(8).background(.ultraThinMaterial, in: Capsule())
+                        }
+                        Spacer()
+                        Button {
+                            comparing.toggle()
+                            split = 0.5
+                        } label: {
+                            Image(systemName: comparing ? "xmark" : "rectangle.split.2x1")
+                                .font(.system(size: 17, weight: .semibold))
+                                .frame(width: 44, height: 44)
+                                .background(.ultraThinMaterial, in: Circle())
+                        }
+                        .accessibilityLabel(comparing ? "Cerrar comparación" : "Comparar con original")
+                    }
+                    Spacer()
+                }
+                .padding(10)
+                if rendering && !comparing {
+                    ProgressView().padding(8).background(.regularMaterial, in: Circle())
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                        .padding(10)
+                        .allowsHitTesting(false)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 22))
+        }
+    }
+
+    private var editorPanel: some View {
+        VStack(spacing: 0) {
+            Capsule().fill(.secondary.opacity(0.45))
+                .frame(width: 34, height: 4).padding(.top, 8).padding(.bottom, 5)
+            HStack(spacing: 4) {
+                ForEach(Panel.allCases) { item in
+                    Button {
+                        panel = item
+                        comparing = false
+                    } label: {
+                        Label(item.rawValue, systemImage: item.icon)
+                            .font(.subheadline.weight(panel == item ? .semibold : .medium))
+                            .frame(maxWidth: .infinity)
+                            .frame(minHeight: 42)
+                            .foregroundStyle(panel == item ? canvas : .secondary)
+                            .background(panel == item ? accent : .clear, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(panel == item ? .isSelected : [])
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.bottom, 8)
+            ScrollView {
+                Group {
+                    switch panel {
+                    case .filters: stylePicker
+                    case .adjustments: adjustments
+                    case .export: exportSettings
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 12)
+            }
+            .scrollIndicators(.hidden)
+        }
+        .background(surface, in: UnevenRoundedRectangle(topLeadingRadius: 24, topTrailingRadius: 24))
     }
 
     private var stylePicker: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Filtros").font(.headline)
-            Picker("Colección", selection: $favoritesOnly) {
-                Text("Todos").tag(false)
-                Text("Favoritos").tag(true)
+            HStack {
+                Text(recipe.style.name).font(.headline)
+                Spacer()
+                Button {
+                    toggleFavorite(recipe.style)
+                } label: {
+                    Image(systemName: favorites.contains(recipe.style) ? "heart.fill" : "heart")
+                        .foregroundStyle(favorites.contains(recipe.style) ? accent : .secondary)
+                        .frame(width: 40, height: 40)
+                }
+                .accessibilityLabel(favorites.contains(recipe.style) ? "Quitar de favoritos" : "Añadir a favoritos")
+                Menu {
+                    Button {
+                        lookName = ""
+                        showSaveLook = true
+                    } label: { Label("Guardar estilo actual", systemImage: "bookmark") }
+                    Button { showLooks = true } label: { Label("Mis estilos", systemImage: "books.vertical") }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .font(.title3).frame(width: 40, height: 40)
+                }
+                .accessibilityLabel("Opciones de estilos")
             }
-            .pickerStyle(.segmented)
+            HStack(spacing: 8) {
+                filterChip("Todos", selected: !favoritesOnly) { favoritesOnly = false }
+                filterChip("Favoritos", selected: favoritesOnly) { favoritesOnly = true }
+            }
             if visibleStyles.isEmpty {
-                Text("Toca el corazón de un filtro para añadirlo.")
+                Text("Añade filtros a favoritos con el corazón.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: 12) {
+            ScrollView(.horizontal) {
+                HStack(alignment: .top, spacing: 10) {
                     ForEach(visibleStyles) { item in
-                        VStack(alignment: .leading, spacing: 5) {
-                            ZStack(alignment: .topTrailing) {
-                                Button {
-                                    recipe.style = item
-                                    comparing = false
-                                } label: {
-                                    ZStack {
-                                        Color(red: Double((item.swatch >> 16) & 255) / 255,
-                                              green: Double((item.swatch >> 8) & 255) / 255,
-                                              blue: Double(item.swatch & 255) / 255)
-                                        if let thumb = thumbnails[item] {
-                                            Image(uiImage: thumb).resizable().scaledToFill()
-                                        }
+                        Button {
+                            recipe.style = item
+                            comparing = false
+                        } label: {
+                            VStack(alignment: .leading, spacing: 5) {
+                                ZStack(alignment: .bottomTrailing) {
+                                    RoundedRectangle(cornerRadius: 12)
+                                        .fill(Color(red: Double((item.swatch >> 16) & 255) / 255,
+                                                    green: Double((item.swatch >> 8) & 255) / 255,
+                                                    blue: Double(item.swatch & 255) / 255))
+                                    if let thumb = thumbnails[item] {
+                                        Image(uiImage: thumb).resizable().scaledToFill()
                                     }
-                                    .frame(width: 90, height: 78)
-                                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                                    .overlay {
-                                        RoundedRectangle(cornerRadius: 12)
-                                            .stroke(recipe.style == item ? Color.accentColor : .clear, lineWidth: 3)
+                                    if recipe.style == item {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .foregroundStyle(accent, canvas).padding(4)
                                     }
                                 }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel(item.name)
-                                .accessibilityAddTraits(recipe.style == item ? .isSelected : [])
-                                Button { toggleFavorite(item) } label: {
-                                    Image(systemName: favorites.contains(item) ? "heart.fill" : "heart")
-                                        .font(.caption.bold())
-                                        .foregroundStyle(favorites.contains(item) ? .pink : .white)
-                                        .padding(6)
-                                        .background(.black.opacity(0.55), in: Circle())
+                                .frame(width: 96, height: 70)
+                                .clipShape(RoundedRectangle(cornerRadius: 12))
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 12)
+                                        .stroke(recipe.style == item ? accent : .clear, lineWidth: 2)
                                 }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel(favorites.contains(item) ? "Quitar de favoritos" : "Añadir a favoritos")
-                                .padding(4)
+                                Text(item.name).font(.caption.weight(recipe.style == item ? .semibold : .regular))
+                                    .lineLimit(1).frame(width: 96, alignment: .leading)
                             }
-                            Text(item.name).font(.caption.weight(recipe.style == item ? .bold : .regular))
-                                .lineLimit(2).frame(width: 90, alignment: .leading)
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(recipe.style == item ? .isSelected : [])
                     }
                 }
-                .padding(.vertical, 3)
+                .padding(.vertical, 2)
             }
+            .scrollIndicators(.hidden)
+            HStack {
+                Text("Intensidad").font(.subheadline.weight(.medium))
+                Spacer()
+                Text("\(Int(recipe.intensity * 100)) %")
+                    .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+            }
+            Slider(value: $recipe.intensity, in: 0...1, step: 0.01) { editing in
+                interacting = editing
+                if !editing { schedulePreview() }
+            }
+            .accessibilityLabel("Intensidad del filtro")
             Text(recipe.style.description).font(.caption).foregroundStyle(.secondary)
         }
     }
 
-    private var exportSettings: some View {
-        DisclosureGroup("Calidad y exportación") {
-            VStack(alignment: .leading, spacing: 12) {
-                Picker("Formato", selection: $exportFormat) {
-                    ForEach(ExportFormat.allCases) { format in Text(format.title).tag(format.rawValue) }
-                }.pickerStyle(.segmented)
-                Toggle("Conservar HDR si está disponible", isOn: $preserveHDR)
-                    .disabled(exportFormat == ExportFormat.jpeg.rawValue)
-                Toggle("Conservar datos de cámara y fecha", isOn: $preserveMetadata)
-                Toggle("Conservar ubicación GPS", isOn: $preserveLocation)
-                    .disabled(!preserveMetadata)
-                Text(exportFormat == ExportFormat.jpeg.rawValue
-                     ? "JPEG exporta en SDR. HEIF permite HDR en fotos compatibles."
-                     : "HEIF conserva HDR cuando la foto lo contiene. La copia mantiene las dimensiones originales.")
-                    .font(.caption).foregroundStyle(.secondary)
-                if let info {
-                    Text("\(info.width) × \(info.height) píxeles · \(info.hdr ? "HDR" : "SDR")")
-                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                }
-            }.padding(.top, 10)
+    private func filterChip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).font(.caption.weight(.semibold))
+                .foregroundStyle(selected ? accent : .secondary)
+                .padding(.horizontal, 12).frame(minHeight: 34)
+                .background(selected ? accent.opacity(0.15) : .white.opacity(0.05), in: Capsule())
         }
-        .padding()
-        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var exportSettings: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Calidad y exportación").font(.headline)
+            Picker("Formato", selection: $exportFormat) {
+                ForEach(ExportFormat.allCases) { format in Text(format.title).tag(format.rawValue) }
+            }.pickerStyle(.segmented)
+            Toggle("Conservar HDR si está disponible", isOn: $preserveHDR)
+                .disabled(exportFormat == ExportFormat.jpeg.rawValue)
+            Toggle("Conservar datos de cámara y fecha", isOn: $preserveMetadata)
+            Toggle("Conservar ubicación GPS", isOn: $preserveLocation)
+                .disabled(!preserveMetadata)
+            if let info {
+                Text("\(info.width) × \(info.height) píxeles · \(info.hdr ? "HDR" : "SDR")")
+                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
+            Text(exportFormat == ExportFormat.jpeg.rawValue
+                 ? "JPEG se guarda en SDR."
+                 : "HEIF conserva HDR cuando es compatible.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
     }
 
     private var adjustments: some View {
@@ -315,8 +461,7 @@ struct EditorView: View {
             Button("Restablecer ajustes") { recipe.settings = EditSettings() }
                 .font(.caption)
         }
-        .padding()
-        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
+        .font(.subheadline.weight(.medium))
     }
 
     private func control(_ title: String, _ key: WritableKeyPath<EditSettings, Double>,
