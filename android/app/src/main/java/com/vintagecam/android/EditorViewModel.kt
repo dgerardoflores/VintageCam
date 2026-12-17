@@ -1,5 +1,7 @@
 package com.vintagecam.android
 
+import androidx.core.graphics.scale
+
 import android.app.Application
 import android.graphics.Bitmap
 import android.net.Uri
@@ -38,8 +40,14 @@ data class EditorState(
     val source: Bitmap? = null,
     val preview: Bitmap? = null,
     val recipe: EditRecipe = EditRecipe(),
+    val sessionAvailable: Boolean = false,
+    val scene: SceneProfile = SceneProfile(),
+    val adaptive: Boolean = true,
+    val canUndo: Boolean = false,
+    val canRedo: Boolean = false,
     val loading: Boolean = false,
     val rendering: Boolean = false,
+    val reviewedIntensity: Float? = null,
     val saving: Boolean = false,
     val savedUri: Uri? = null,
     val message: String? = null,
@@ -54,13 +62,20 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val array = org.json.JSONArray(preferences.getString("items", "[]"))
         (0 until array.length()).map { ImportedPreset.fromJson(array.getJSONObject(it)) }
     } catch (_: Exception) { emptyList() }
-    private val mutable = MutableStateFlow(EditorState(presets = readPresets()))
+    private val sessions = LocalSession(app)
+    private var sessionId: String? = null
+    private var sessionJob: Job? = null
+    private val mutable = MutableStateFlow(EditorState(presets = readPresets(), sessionAvailable = sessions.available()))
     val state = mutable.asStateFlow()
+    private val history = RecipeHistory<EditRecipe>()
     private var loadJob: Job? = null
     private var renderJob: Job? = null
     private var saveJob: Job? = null
 
-    fun open(uri: Uri) {
+    fun open(uri: Uri) { open(uri, null) }
+
+    private fun open(uri: Uri, restored: LocalSession.Restored?) {
+        if (saveJob?.isActive == true) return
         loadJob?.cancel()
         renderJob?.cancel()
         mutable.update { it.copy(loading = true, message = null) }
@@ -68,42 +83,130 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val source = repository.decode(uri, preview = true)
                 ensureActive()
-                mutable.value = EditorState(uri = uri, source = source, preview = source, presets = mutable.value.presets)
+                val scene = withContext(Dispatchers.Default) {
+                    val small = source.scale(64, 64, true)
+                    val pixels = IntArray(64*64)
+                    small.getPixels(pixels, 0, 64, 0, 0, 64, 64)
+                    SceneAnalysis.analyze(pixels).copy(faces = SceneAnalysis.faces(source))
+                }
+                ensureActive()
+                history.clear()
+                sessionJob?.cancel()
+                sessionId = null
+                val initial = restored?.recipe ?: EditRecipe()
+                mutable.value = EditorState(uri = uri, source = source, preview = source, scene = scene,
+                    recipe = initial, presets = mutable.value.presets, sessionAvailable = sessions.available())
                 schedule()
+                try {
+                    val id = restored?.id ?: withContext(Dispatchers.IO) {
+                        val context = currentCoroutineContext()
+                        sessions.begin(uri, initial) { context.ensureActive() }
+                    }
+                    ensureActive()
+                    sessionId = id
+                    mutable.update { it.copy(sessionAvailable = true) }
+                    if (mutable.value.recipe != initial) persist(mutable.value.recipe)
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { /* Editing remains available without a local copy. */ }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { mutable.update { it.copy(loading = false, message = e.message ?: "No se pudo abrir la foto.") } }
         }
     }
 
-    fun edit(change: (EditRecipe) -> EditRecipe) {
-        mutable.update { it.copy(recipe = change(it.recipe), savedUri = null) }
+    fun edit(coalesce: Boolean = false, change: (EditRecipe) -> EditRecipe) {
+        val previous = mutable.value.recipe
+        val next = change(previous)
+        if (previous == next) return
+        history.record(previous, next, android.os.SystemClock.elapsedRealtime(), coalesce)
+        applyRecipe(next)
+    }
+
+    private fun applyRecipe(recipe: EditRecipe) {
+        mutable.update { it.copy(recipe = recipe, savedUri = null, canUndo = history.canUndo, canRedo = history.canRedo) }
+        schedule()
+        persist(recipe)
+    }
+
+    private fun persist(recipe: EditRecipe) {
+        val id = sessionId ?: return
+        sessionJob?.cancel()
+        sessionJob = viewModelScope.launch(Dispatchers.IO) {
+            delay(350)
+            try { sessions.update(id, recipe) } catch (_: Exception) { }
+        }
+    }
+
+    fun resumeSession() {
+        viewModelScope.launch {
+            try {
+                val restored = withContext(Dispatchers.IO) { sessions.restore() }
+                open(restored.uri, restored)
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { mutable.update { it.copy(message = "No se pudo recuperar la sesión.") } }
+        }
+    }
+
+    fun clearSession() {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                sessionJob?.cancel()
+                sessions.clear()
+                mutable.update { it.copy(sessionAvailable = false) }
+            } catch (_: Exception) { mutable.update { it.copy(message = "No se pudo eliminar la sesión.") } }
+        }
+    }
+
+    fun setAdaptive(enabled: Boolean) {
+        mutable.update { it.copy(adaptive = enabled, savedUri = null) }
         schedule()
     }
+
+    fun undo() { history.undo(mutable.value.recipe)?.let(::applyRecipe) }
+    fun redo() { history.redo(mutable.value.recipe)?.let(::applyRecipe) }
 
     private fun schedule() {
         renderJob?.cancel()
         val snapshot = mutable.value
         val source = snapshot.source ?: return
-        mutable.update { it.copy(rendering = true) }
+        mutable.update { it.copy(rendering = true, reviewedIntensity = null) }
         renderJob = viewModelScope.launch {
             try {
                 delay(45)
-                val image = withContext(Dispatchers.Default) {
+                val reviewed = withContext(Dispatchers.Default) {
                     val context = currentCoroutineContext()
                     val r = snapshot.recipe
-                    renderer.render(r.crop.crop(source), r.style, r.intensity, r.grain, r.exposure, r.preset) { context.ensureActive() }
+                    val original = r.crop.crop(source)
+                    var result = original
+                    var effective = r.intensity
+                    for (factor in listOf(1f, 0.85f, 0.70f)) {
+                        effective = r.intensity * factor
+                        result = renderer.render(original, r.style, effective, r.grain, r.exposure, r.preset,
+                            if (snapshot.adaptive) SceneAnalysis.cropFaces(snapshot.scene, source.width, source.height, r.crop.value) else null) { context.ensureActive() }
+                        if (QualityReview.problems(original, result).isEmpty()) break
+                        if (result !== original) result.recycle()
+                        result = original
+                    }
+                    if (result === original) {
+                        effective = 0f
+                        result = renderer.render(original, r.style, 0f, r.grain, r.exposure, r.preset,
+                            if (snapshot.adaptive) SceneAnalysis.cropFaces(snapshot.scene, source.width, source.height, r.crop.value) else null) { context.ensureActive() }
+                    }
+                    Pair(result, effective)
                 }
                 ensureActive()
-                mutable.update { it.copy(preview = image, rendering = false) }
+                mutable.update { it.copy(preview = reviewed.first, reviewedIntensity = reviewed.second, rendering = false) }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { mutable.update { it.copy(rendering = false, message = e.message ?: "No se pudo aplicar el filtro.") } }
         }
     }
 
-    fun save(optimized: Boolean) {
+    fun save(optimized: Boolean, preserveMetadata: Boolean = false, includeLocation: Boolean = false) {
         val snapshot = mutable.value
         val uri = snapshot.uri ?: return
         if (saveJob?.isActive == true) return
+        if (snapshot.rendering || snapshot.reviewedIntensity == null) {
+            mutable.update { it.copy(message = "Espera a que termine la revisión de la vista previa.") }; return
+        }
         mutable.update { it.copy(saving = true, message = null) }
         saveJob = viewModelScope.launch {
             try {
@@ -111,12 +214,18 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 val result = withContext(Dispatchers.Default) {
                     val context = currentCoroutineContext()
                     val r = snapshot.recipe
-                    renderer.render(r.crop.crop(source), r.style, r.intensity, r.grain, r.exposure, r.preset) { context.ensureActive() }
+                    renderer.render(r.crop.crop(source), r.style, snapshot.reviewedIntensity ?: r.intensity, r.grain, r.exposure, r.preset, if (snapshot.adaptive) SceneAnalysis.cropFaces(snapshot.scene, source.width, source.height, r.crop.value) else null) { context.ensureActive() }
                 }
-                val saved = repository.save(result)
-                mutable.update { it.copy(saving = false, savedUri = saved, message = "Copia guardada en Fotos.") }
+                val saved = repository.save(result, uri, preserveMetadata, includeLocation)
+                mutable.update { current ->
+                    if (current.uri == uri) current.copy(saving = false, savedUri = saved, message = "Copia guardada en Fotos.") else current
+                }
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { mutable.update { it.copy(saving = false, message = e.message ?: "No se pudo guardar.") } }
+            catch (e: Exception) {
+                mutable.update { current ->
+                    if (current.uri == uri) current.copy(saving = false, message = e.message ?: "No se pudo guardar.") else current
+                }
+            }
         }
     }
 
@@ -140,8 +249,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun clearMessage() { mutable.update { it.copy(message = null) } }
 
     fun close() {
+        if (saveJob?.isActive == true) return
+        history.clear()
         loadJob?.cancel()
         renderJob?.cancel()
-        mutable.value = EditorState(presets = mutable.value.presets)
+        sessionId = null
+        mutable.value = EditorState(presets = mutable.value.presets, sessionAvailable = sessions.available())
     }
 }

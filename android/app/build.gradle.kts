@@ -5,11 +5,11 @@ plugins {
 
 android {
     namespace = "com.vintagecam.android"
-    compileSdk = 36
+    compileSdk = 37
     defaultConfig {
         applicationId = "com.vintagecam.android"
         minSdk = 29
-        targetSdk = 36
+        targetSdk = 37
         versionCode = 1
         versionName = "0.1.0"
     }
@@ -32,7 +32,8 @@ dependencies {
     implementation("androidx.camera:camera-camera2:1.6.1")
     implementation("androidx.camera:camera-lifecycle:1.6.1")
     implementation("androidx.camera:camera-view:1.6.1")
-    implementation("androidx.exifinterface:exifinterface:1.4.1")
+    implementation("androidx.core:core-ktx:1.18.0")
+    implementation("androidx.exifinterface:exifinterface:1.4.2")
     testImplementation("junit:junit:4.13.2")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

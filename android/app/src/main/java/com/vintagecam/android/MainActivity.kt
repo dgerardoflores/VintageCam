@@ -1,5 +1,7 @@
 package com.vintagecam.android
 
+import androidx.core.graphics.scale
+
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -15,6 +17,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
@@ -60,6 +63,8 @@ private fun VintageApp(model: EditorViewModel = viewModel()) {
     val context = LocalContext.current
     var camera by remember { mutableStateOf(false) }
     var export by remember { mutableStateOf(false) }
+    var preserveMetadata by remember { mutableStateOf(false) }
+    var includeLocation by remember { mutableStateOf(false) }
     var tab by remember { mutableStateOf("Filtros") }
     var compare by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -90,12 +95,14 @@ private fun VintageApp(model: EditorViewModel = viewModel()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically) {
             if (state.source != null) {
-                TextButton(onClick = { model.close() }) { Text("‹ Volver") }
+                TextButton(onClick = { model.close() }, enabled = !state.saving) { Text("‹ Volver") }
             } else Text("VintageCam", style = MaterialTheme.typography.headlineSmall,
                 color = Color.White, modifier = Modifier.weight(1f))
             if (state.source != null) {
                 Spacer(Modifier.weight(1f))
-                Button(onClick = { export = true }, enabled = !state.rendering && !state.saving) {
+                TextButton(onClick = { export = true }, enabled = !state.saving) { Text("Opciones") }
+                Button(onClick = { model.save(false, preserveMetadata, includeLocation) },
+                    enabled = !state.rendering && !state.saving) {
                     Text(if (state.saving) "Guardando…" else "Guardar")
                 }
             }
@@ -110,11 +117,16 @@ private fun VintageApp(model: EditorViewModel = viewModel()) {
                 Button(onClick = openPhotos, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Abrir fototeca") }
                 OutlinedButton(onClick = openCamera, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Abrir cámara") }
                 if (state.loading) CircularProgressIndicator()
+                if (state.sessionAvailable) {
+                    TextButton(onClick = model::resumeSession, enabled = !state.loading) { Text("Recuperar última sesión") }
+                    TextButton(onClick = model::clearSession, enabled = !state.loading) { Text("Eliminar sesión guardada") }
+                }
             }
         } else {
             Box(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 12.dp)
                 .background(SurfaceColor, RoundedCornerShape(18.dp)), contentAlignment = Alignment.Center) {
-                val image = if (compare) state.source else state.preview
+                val croppedOriginal = remember(state.source, state.recipe.crop) { state.source?.let { state.recipe.crop.crop(it) } }
+                val image = if (compare) croppedOriginal else state.preview
                 image?.let { Image(it.asImageBitmap(), "Vista previa de la foto", Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
                 if (state.rendering || state.loading) CircularProgressIndicator(Modifier.align(Alignment.TopEnd).padding(12.dp))
                 TextButton(onClick = { compare = !compare }, modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp)
@@ -124,8 +136,10 @@ private fun VintageApp(model: EditorViewModel = viewModel()) {
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween) {
-                TextButton(onClick = openPhotos) { Text("Cambiar foto") }
-                TextButton(onClick = openCamera) { Text("Cámara") }
+                TextButton(onClick = openPhotos, enabled = !state.saving) { Text("Cambiar foto") }
+                TextButton(onClick = openCamera, enabled = !state.saving) { Text("Cámara") }
+                TextButton(onClick = { model.undo() }, enabled = state.canUndo) { Text("Deshacer") }
+                TextButton(onClick = { model.redo() }, enabled = state.canRedo) { Text("Rehacer") }
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
                 listOf("Filtros", "Ajustes", "Recorte").forEach { item ->
@@ -135,6 +149,20 @@ private fun VintageApp(model: EditorViewModel = viewModel()) {
             Column(Modifier.fillMaxWidth().height(220.dp).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
                 when (tab) {
                     "Filtros" -> {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Adaptar a la escena", color = Color.White, modifier = Modifier.weight(1f))
+                            Switch(checked = state.adaptive, onCheckedChange = model::setAdaptive)
+                        }
+                        if (state.adaptive) {
+                            Text("Recomendados · ${state.scene.scene}", color = Color.LightGray)
+                            Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                state.scene.recommended.mapNotNull { id -> FilmCatalog.styles.find { it.id == id } }.forEach { style ->
+                                    FilterChip(selected = state.recipe.style == style && state.recipe.preset == null,
+                                        onClick = { model.edit { it.copy(style = style, preset = null) }; compare = false },
+                                        label = { Text(style.name, maxLines = 1) })
+                                }
+                            }
+                        }
                         Text(state.recipe.preset?.name ?: state.recipe.style.name, color = Color.White, style = MaterialTheme.typography.titleMedium)
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
                             item {
@@ -153,13 +181,13 @@ private fun VintageApp(model: EditorViewModel = viewModel()) {
                             }
                         }
                         Text("Intensidad · ${(state.recipe.intensity*100).roundToInt()}%", color = Color.LightGray)
-                        Slider(value = state.recipe.intensity, onValueChange = { v -> model.edit { it.copy(intensity = v) } })
+                        Slider(value = state.recipe.intensity, onValueChange = { v -> model.edit(coalesce = true) { it.copy(intensity = v) } })
                     }
                     "Ajustes" -> {
                         Text("Exposición · ${"%.1f".format(state.recipe.exposure)} EV", color = Color.White)
-                        Slider(value = state.recipe.exposure, onValueChange = { v -> model.edit { it.copy(exposure = v) } }, valueRange = -2f..2f)
+                        Slider(value = state.recipe.exposure, onValueChange = { v -> model.edit(coalesce = true) { it.copy(exposure = v) } }, valueRange = -2f..2f)
                         Text("Grano · ${(state.recipe.grain*100).roundToInt()}%", color = Color.White)
-                        Slider(value = state.recipe.grain, onValueChange = { v -> model.edit { it.copy(grain = v) } }, valueRange = 0f..2f)
+                        Slider(value = state.recipe.grain, onValueChange = { v -> model.edit(coalesce = true) { it.copy(grain = v) } }, valueRange = 0f..2f)
                         TextButton(onClick = { model.edit { it.copy(exposure = 0f, grain = 1f) } }) { Text("Restablecer") }
                     }
                     else -> {
@@ -177,10 +205,22 @@ private fun VintageApp(model: EditorViewModel = viewModel()) {
     }
     if (export) {
         AlertDialog(onDismissRequest = { export = false }, title = { Text("Guardar copia") },
-            text = { Text("JPEG en Fotos. La copia optimizada limita la imagen a 8 megapíxeles.") },
-            confirmButton = { TextButton(onClick = { export = false; model.save(false) }) { Text("Original") } },
+            text = {
+                Column {
+                    Text("JPEG SDR en Fotos. La copia optimizada limita la imagen a 8 megapíxeles.")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = preserveMetadata, onCheckedChange = { preserveMetadata = it })
+                        Text("Conservar datos de cámara")
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = includeLocation, onCheckedChange = { includeLocation = it })
+                        Text("Incluir ubicación")
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { export = false; model.save(false, preserveMetadata, includeLocation) }) { Text("Original") } },
             dismissButton = {
-                TextButton(onClick = { export = false; model.save(true) }) { Text("Optimizada") }
+                TextButton(onClick = { export = false; model.save(true, preserveMetadata, includeLocation) }) { Text("Optimizada") }
             })
     }
     state.message?.let { message ->
@@ -206,7 +246,7 @@ private fun StyleTile(style: FilmStyle, source: android.graphics.Bitmap?, select
         val input = source ?: return@produceState
         value = withContext(Dispatchers.Default) {
             val scale = minOf(1f, 140f / maxOf(input.width, input.height))
-            val small = android.graphics.Bitmap.createScaledBitmap(input,
+            val small = input.scale(
                 maxOf(1, (input.width*scale).toInt()), maxOf(1, (input.height*scale).toInt()), true)
             FilmRenderer(context).render(small, style, 1f, 0f)
         }

@@ -2,6 +2,14 @@ package com.vintagecam.android
 
 data class FilmStyle(val id: String, val name: String, val grain: Float, val halo: Float, val threshold: Float) {
     val hasLut get() = id != "unfiltered"
+    val haloRadius: Float get() = when (id) {
+        "golden35", "goldenHour" -> 0.007f
+        "nightFlash", "compactFlash" -> 0.005f
+        "nightCity", "tokyoNight" -> 0.009f
+        "polaroid600", "instantSoft" -> 0.008f
+        "chrome80" -> 0.004f
+        else -> 0.006f
+    }
 }
 
 object FilmCatalog {

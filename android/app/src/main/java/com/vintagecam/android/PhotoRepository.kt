@@ -40,7 +40,7 @@ class PhotoRepository(private val context: Context) {
             }
         }
 
-    suspend fun save(bitmap: Bitmap): Uri = withContext(Dispatchers.IO) {
+    suspend fun save(bitmap: Bitmap, sourceUri: Uri, preserveMetadata: Boolean, includeLocation: Boolean): Uri = withContext(Dispatchers.IO) {
         val resolver = context.contentResolver
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, "VintageCam_${System.currentTimeMillis()}.jpg")
@@ -54,6 +54,35 @@ class PhotoRepository(private val context: Context) {
             resolver.openOutputStream(uri)?.use { stream ->
                 check(bitmap.compress(Bitmap.CompressFormat.JPEG, 98, stream)) { "No se pudo guardar la foto." }
             } ?: error("No se pudo abrir el archivo de destino.")
+            if (preserveMetadata || includeLocation) {
+                val sourceExif = context.contentResolver.openInputStream(sourceUri)?.use {
+                    androidx.exifinterface.media.ExifInterface(it)
+                } ?: error("No se pudieron leer los metadatos.")
+                val tags = mutableListOf<String>()
+                if (preserveMetadata) tags.addAll(listOf(
+                    androidx.exifinterface.media.ExifInterface.TAG_MAKE,
+                    androidx.exifinterface.media.ExifInterface.TAG_MODEL,
+                    androidx.exifinterface.media.ExifInterface.TAG_DATETIME_ORIGINAL,
+                    androidx.exifinterface.media.ExifInterface.TAG_DATETIME_DIGITIZED,
+                    androidx.exifinterface.media.ExifInterface.TAG_F_NUMBER,
+                    androidx.exifinterface.media.ExifInterface.TAG_EXPOSURE_TIME,
+                    androidx.exifinterface.media.ExifInterface.TAG_ISO_SPEED_RATINGS,
+                    androidx.exifinterface.media.ExifInterface.TAG_FOCAL_LENGTH
+                ))
+                if (includeLocation) tags.addAll(listOf(
+                    androidx.exifinterface.media.ExifInterface.TAG_GPS_LATITUDE,
+                    androidx.exifinterface.media.ExifInterface.TAG_GPS_LATITUDE_REF,
+                    androidx.exifinterface.media.ExifInterface.TAG_GPS_LONGITUDE,
+                    androidx.exifinterface.media.ExifInterface.TAG_GPS_LONGITUDE_REF,
+                    androidx.exifinterface.media.ExifInterface.TAG_GPS_ALTITUDE,
+                    androidx.exifinterface.media.ExifInterface.TAG_GPS_ALTITUDE_REF
+                ))
+                resolver.openFileDescriptor(uri, "rw")?.use { descriptor ->
+                    val destination = androidx.exifinterface.media.ExifInterface(descriptor.fileDescriptor)
+                    tags.forEach { tag -> sourceExif.getAttribute(tag)?.let { destination.setAttribute(tag, it) } }
+                    destination.saveAttributes()
+                } ?: error("No se pudieron escribir los metadatos.")
+            }
             values.clear()
             values.put(MediaStore.Images.Media.IS_PENDING, 0)
             resolver.update(uri, values, null, null)
