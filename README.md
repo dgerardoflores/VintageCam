@@ -37,3 +37,18 @@ xcodebuild -project VintageCam.xcodeproj -scheme VintageCam -sdk iphoneos CODE_S
 Esta compilación sin firma sirve para verificar el código. Para instalar en un iPhone, configura la firma automática en Xcode y usa Run.
 
 Consulta [TENDENCIAS.md](TENDENCIAS.md) para conocer los estilos y las fuentes de inspiración.
+## Versión 4.0
+
+El estilo favorito Vintage original usa una tabla de color 3D calibrada a partir de una pareja de referencia. Se conserva el encuadre de entrada y no se añade marco. La tabla se ejecuta en Core Image con el contexto Metal existente. El grano ahora se mezcla con baja opacidad.
+
+La calibración aproxima la referencia. Una sola pareja no determina el algoritmo original ni permite garantizar coincidencia en otras escenas. Las luces HDR fuera del rango de la tabla se extrapolan y pueden requerir revisión visual.
+
+### Recalibración
+
+El script `tools/calibrate_vintage.py` requiere Python con numpy, Pillow, scipy y opencv-python-headless. Recibe la foto de entrada, la referencia filtrada y la ruta de salida de la tabla. La máscara del script excluye el marco de esta referencia concreta. Revisa sus límites para otras referencias.
+
+```bash
+OPENBLAS_NUM_THREADS=1 python3 tools/calibrate_vintage.py entrada.jpg referencia.jpg VintageCam/VintageReference.lut
+```
+
+Las fotos privadas de calibración no forman parte del repositorio. La tabla es RGBA Float32 lineal, de 33 puntos por eje, con el canal rojo como eje rápido.
