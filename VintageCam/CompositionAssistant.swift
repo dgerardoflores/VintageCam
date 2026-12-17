@@ -12,14 +12,9 @@ enum CompositionHint: Equatable, Sendable {
         case .moveRight: return "Encuadra un poco a la derecha"
         case .aimUp: return "Apunta un poco más arriba"
         case .aimDown: return "Apunta un poco más abajo"
-        case .zoom(let value): return "Prueba el zoom \(Self.zoomLabel(value))"
+        case .zoom(let value): return "Prueba el zoom \(ZoomFormatting.label(value))"
         case .balanced: return "Encuadre equilibrado"
         }
-    }
-
-    static func zoomLabel(_ value: CGFloat) -> String {
-        let rounded = (value * 10).rounded() / 10
-        return rounded == rounded.rounded() ? "\(Int(rounded))×" : String(format: "%.1f×", rounded)
     }
 
     var symbol: String {
@@ -121,6 +116,9 @@ struct CameraAssistantSettingsView: View {
     @AppStorage("compositionGuideEnabled") private var guide = false
     @AppStorage("compositionZoomSuggestions") private var zoom = true
     @AppStorage("captureSharpnessEnabled") private var sharpness = true
+    @AppStorage("faceLightGuideEnabled") private var lighting = true
+    @AppStorage("eyeCheckEnabled") private var eyes = true
+    @AppStorage("smartBurstEnabled") private var burst = false
 
     var body: some View {
         NavigationStack {
@@ -130,6 +128,13 @@ struct CameraAssistantSettingsView: View {
                     Toggle("Sugerencias de zoom", isOn: $zoom).disabled(!guide)
                 } footer: {
                     Text("La guía analiza la vista previa en el dispositivo. Las sugerencias de zoom se aplican solo si las tocas.")
+                }
+                Section {
+                    Toggle("Guía de iluminación", isOn: $lighting)
+                    Toggle("Avisar de ojos cerrados", isOn: $eyes)
+                    Toggle("Ráfaga inteligente", isOn: $burst)
+                } footer: {
+                    Text("La ráfaga toma tres fotos sin flash y selecciona la mejor estimación de nitidez y ojos abiertos.")
                 }
                 Section {
                     Toggle("Avisar de fotos movidas", isOn: $sharpness)

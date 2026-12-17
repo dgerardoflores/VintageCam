@@ -7,6 +7,16 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+        000000000000000000000072 /* CameraTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000071 /* CameraTypes.swift */; };
+        000000000000000000000074 /* CameraPipeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000073 /* CameraPipeline.swift */; };
+        000000000000000000000076 /* CameraViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000075 /* CameraViewModel.swift */; };
+        000000000000000000000078 /* CameraLevelOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000077 /* CameraLevelOverlay.swift */; };
+        00000000000000000000007B /* ZoomFormatting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000007A /* ZoomFormatting.swift */; };
+        00000000000000000000007E /* PhotoEditorViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000007D /* PhotoEditorViewModel.swift */; };
+
+        000000000000000000000061 /* CaptureAssistance.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000060 /* CaptureAssistance.swift */; };
+        000000000000000000000059 /* VideoEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000058 /* VideoEditorView.swift */; };
+        000000000000000000000057 /* VideoProjects.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000056 /* VideoProjects.swift */; };
         000000000000000000000055 /* VideoAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000054 /* VideoAudio.swift */; };
         000000000000000000000053 /* CaptureSharpness.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000052 /* CaptureSharpness.swift */; };
         000000000000000000000051 /* CompositionAssistant.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000050 /* CompositionAssistant.swift */; };
@@ -29,6 +39,16 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+        000000000000000000000071 /* CameraTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraTypes.swift; sourceTree = "<group>"; };
+        000000000000000000000073 /* CameraPipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraPipeline.swift; sourceTree = "<group>"; };
+        000000000000000000000075 /* CameraViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraViewModel.swift; sourceTree = "<group>"; };
+        000000000000000000000077 /* CameraLevelOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraLevelOverlay.swift; sourceTree = "<group>"; };
+        00000000000000000000007A /* ZoomFormatting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZoomFormatting.swift; sourceTree = "<group>"; };
+        00000000000000000000007D /* PhotoEditorViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoEditorViewModel.swift; sourceTree = "<group>"; };
+
+        000000000000000000000060 /* CaptureAssistance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureAssistance.swift; sourceTree = "<group>"; };
+        000000000000000000000058 /* VideoEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoEditorView.swift; sourceTree = "<group>"; };
+        000000000000000000000056 /* VideoProjects.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoProjects.swift; sourceTree = "<group>"; };
         000000000000000000000054 /* VideoAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoAudio.swift; sourceTree = "<group>"; };
         000000000000000000000052 /* CaptureSharpness.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureSharpness.swift; sourceTree = "<group>"; };
         000000000000000000000050 /* CompositionAssistant.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompositionAssistant.swift; sourceTree = "<group>"; };
@@ -73,6 +93,13 @@
 		000000000000000000000003 /* VintageCam */ = {
 			isa = PBXGroup;
 			children = (
+                000000000000000000000070 /* Camera */,
+                000000000000000000000079 /* Utilities */,
+                00000000000000000000007C /* PhotoEditor */,
+
+                000000000000000000000060 /* CaptureAssistance.swift */,
+                000000000000000000000058 /* VideoEditorView.swift */,
+                000000000000000000000056 /* VideoProjects.swift */,
                 000000000000000000000054 /* VideoAudio.swift */,
                 000000000000000000000052 /* CaptureSharpness.swift */,
                 000000000000000000000050 /* CompositionAssistant.swift */,
@@ -104,6 +131,33 @@
 			name = Products;
 			sourceTree = "<group>";
 		};
+        000000000000000000000070 /* Camera */ = {
+            isa = PBXGroup;
+            children = (
+                000000000000000000000071 /* CameraTypes.swift */,
+                000000000000000000000073 /* CameraPipeline.swift */,
+                000000000000000000000075 /* CameraViewModel.swift */,
+                000000000000000000000077 /* CameraLevelOverlay.swift */,
+            );
+            path = Camera;
+            sourceTree = "<group>";
+        };
+        000000000000000000000079 /* Utilities */ = {
+            isa = PBXGroup;
+            children = (
+                00000000000000000000007A /* ZoomFormatting.swift */,
+            );
+            path = Utilities;
+            sourceTree = "<group>";
+        };
+        00000000000000000000007C /* PhotoEditor */ = {
+            isa = PBXGroup;
+            children = (
+                00000000000000000000007D /* PhotoEditorViewModel.swift */,
+            );
+            path = PhotoEditor;
+            sourceTree = "<group>";
+        };
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -184,6 +238,16 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+                000000000000000000000072 /*  CameraTypes.swift in Sources */,
+                000000000000000000000074 /*  CameraPipeline.swift in Sources */,
+                000000000000000000000076 /*  CameraViewModel.swift in Sources */,
+                000000000000000000000078 /*  CameraLevelOverlay.swift in Sources */,
+                00000000000000000000007B /*  ZoomFormatting.swift in Sources */,
+                00000000000000000000007E /*  PhotoEditorViewModel.swift in Sources */,
+
+                000000000000000000000061 /* CaptureAssistance.swift in Sources */,
+                000000000000000000000059 /* VideoEditorView.swift in Sources */,
+                000000000000000000000057 /* VideoProjects.swift in Sources */,
                 000000000000000000000055 /* VideoAudio.swift in Sources */,
                 000000000000000000000053 /* CaptureSharpness.swift in Sources */,
                 000000000000000000000051 /* CompositionAssistant.swift in Sources */,

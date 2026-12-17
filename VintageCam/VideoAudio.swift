@@ -4,7 +4,7 @@ import Photos
 import SwiftUI
 import UniformTypeIdentifiers
 
-enum VideoAudioMode: String, Sendable {
+enum VideoAudioMode: String, Codable, Sendable {
     case microphone, music, both
 
     var usesMicrophone: Bool { self != .music }
@@ -98,6 +98,21 @@ enum VideoAudioExporter {
         } else {
             exporter.outputURL = output
             exporter.outputFileType = .mov
+            await exporter.export()
+        }
+        guard exporter.status == .completed else { throw exporter.error ?? Failure.export }
+        return output
+    }
+
+    static func copyMusic(_ url: URL) async throws -> URL {
+        let asset = AVURLAsset(url: url)
+        guard let exporter = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A)
+        else { throw Failure.unavailable }
+        let output = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension("m4a")
+        if #available(iOS 18.0, *) { try await exporter.export(to: output, as: .m4a) }
+        else {
+            exporter.outputURL = output
+            exporter.outputFileType = .m4a
             await exporter.export()
         }
         guard exporter.status == .completed else { throw exporter.error ?? Failure.export }

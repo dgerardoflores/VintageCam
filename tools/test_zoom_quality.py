@@ -3,8 +3,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-source = (Path(__file__).resolve().parents[1] / "VintageCam/LiveCameraView.swift").read_text()
-rules = source[source.index("private enum ZoomQuality:"):source.index("private struct CaptureCapabilities:")]
+source = (Path(__file__).resolve().parents[1] / "VintageCam/Camera/CameraTypes.swift").read_text()
+rules = source[source.index("enum ZoomQuality:"):source.index("struct CaptureCapabilities:")]
 checks = """
 let info = ZoomQualityInfo(native: [0.5, 1, 2, 5], upscale: 2)
 precondition(info.quality(at: 0.5) == .native)

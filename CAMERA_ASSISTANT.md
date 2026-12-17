@@ -15,3 +15,15 @@ Las reglas son heurísticas. Una región de atención puede no coincidir con el 
 ## Verificación
 
 Ejecutar `python3 tools/test_composition.py` en macOS comprueba reglas con cajas sintéticas. Compilar el esquema VintageCam para iOS verifica la integración. Quedan pendientes pruebas físicas con retratos, grupos, luz escasa y orientación horizontal, además de medir latencia, batería y preferencias de encuadre con usuarios. La versión Android aún no incorpora esta guía.
+
+## Iluminación, ojos y ráfaga
+
+En los ajustes del asistente puedes controlar la guía de iluminación, el aviso de ojos cerrados y la ráfaga inteligente.
+
+- La guía compara la luminancia estimada de los rostros con la escena y sugiere buscar luz frontal cuando detecta oscuridad persistente.
+- El aviso de ojos utiliza los puntos faciales de Vision después del disparo. Si hay indicios de ojos cerrados, ofrece revisar, repetir o conservar la foto.
+- La ráfaga opcional toma hasta tres fotos sin flash. Evalúa nitidez y ojos, selecciona la mejor y ofrece alternativas si la toma elegida requiere revisión.
+
+La estimación puede fallar con rostros pequeños, gafas, perfiles, luz de color o poco contraste. Los umbrales necesitan calibración con fotografías reales y diversas condiciones.
+
+Pruebas de reglas en macOS: `python3 tools/test_capture_assistance.py`.

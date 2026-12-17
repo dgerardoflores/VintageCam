@@ -22,5 +22,5 @@ print("8 composition checks passed")
 """
 with tempfile.TemporaryDirectory() as folder:
     path = Path(folder) / "main.swift"
-    path.write_text("import Foundation\nimport CoreGraphics\n" + rules + tests)
+    path.write_text("import Foundation\nimport CoreGraphics\n" + (Path(__file__).resolve().parents[1] / "VintageCam/Utilities/ZoomFormatting.swift").read_text() + rules + tests)
     subprocess.run(["swift", "-module-cache-path", str(Path(folder) / "cache"), str(path)], check=True)

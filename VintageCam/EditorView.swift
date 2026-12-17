@@ -27,11 +27,11 @@ struct EditorView: View {
     @State private var reviewed: QualityReview.Preview?
     @State private var reviewedRequest: EditRecipe?
     @State private var reviewedAdaptive = false
-    @State private var recipe = EditRecipe()
-    @State private var historyCurrent = EditRecipe()
-    @State private var historyPast: [EditRecipe] = []
-    @State private var historyFuture: [EditRecipe] = []
-    @State private var lastHistoryChange: Date?
+    @StateObject private var editor = PhotoEditorViewModel()
+    private var recipe: EditRecipe {
+        get { editor.recipe }
+        nonmutating set { editor.recipe = newValue }
+    }
     @State private var sessionID: UUID?
     @State private var sessionAvailable = false
     @State private var sessionWrite: Task<Void, Never>?
@@ -42,6 +42,7 @@ struct EditorView: View {
     @State private var rendering = false
     @State private var saving = false
     @State private var showCamera = false
+    @State private var showVideoLibrary = false
     @State private var showObjectRemoval = false
     @State private var beforeObjectRemoval: Data?
     @State private var sharing = false
@@ -148,7 +149,7 @@ struct EditorView: View {
             }
         }
         .onChange(of: recipe) { _, next in
-            recordHistory(next)
+            editor.recordHistory(next, interacting: interacting)
             persistRecipe(next)
             schedulePreview()
         }
@@ -213,6 +214,7 @@ struct EditorView: View {
         .alert("Vintage Cam", isPresented: $showMessage) {
             Button("OK", role: .cancel) {}
         } message: { Text(message ?? "") }
+        .sheet(isPresented: $showVideoLibrary) { VideoLibraryView() }
         .fullScreenCover(isPresented: $showCamera) {
             LiveCameraView(recipe: recipe, adaptive: adaptiveEnabled) { data, capturedRecipe in
                 loadCapture(data, recipe: capturedRecipe)
@@ -298,6 +300,11 @@ struct EditorView: View {
                 .font(.system(size: 21, weight: .semibold))
                 .lineLimit(1)
             Spacer(minLength: 4)
+            Button { showVideoLibrary = true } label: {
+                Image(systemName: "film").frame(width: 44, height: 44)
+                    .background(surface, in: Circle())
+            }
+            .accessibilityLabel("Biblioteca de videos")
             if original != nil {
                 Button {
                     sharePhoto()
@@ -474,18 +481,18 @@ struct EditorView: View {
     private var editorPanel: some View {
         VStack(spacing: 0) {
             HStack {
-                Button { undoEdit() } label: {
+                Button { editor.undoEdit() } label: {
                     Label("Deshacer", systemImage: "arrow.uturn.backward")
-                }.disabled(historyPast.isEmpty)
+                }.disabled(!editor.canUndo)
                 Spacer()
                 Button { showObjectRemoval = true } label: {
                     Label("Borrar IA", systemImage: "wand.and.stars")
                 }
                 .disabled(loading || rendering || saving || sharing)
                 Spacer()
-                Button { redoEdit() } label: {
+                Button { editor.redoEdit() } label: {
                     Label("Rehacer", systemImage: "arrow.uturn.forward")
-                }.disabled(historyFuture.isEmpty)
+                }.disabled(!editor.canRedo)
             }
             .font(.caption.weight(.medium))
             .padding(.horizontal, 20)
@@ -636,7 +643,7 @@ struct EditorView: View {
                 Text("\(Int(recipe.intensity * 100)) %")
                     .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
             }
-            Slider(value: $recipe.intensity, in: 0...1, step: 0.01) { editing in
+            Slider(value: $editor.recipe.intensity, in: 0...1, step: 0.01) { editing in
                 interacting = editing
                 if !editing { schedulePreview() }
             }
@@ -722,7 +729,7 @@ struct EditorView: View {
                 Text("Posición del recorte").font(.subheadline.weight(.medium))
                 HStack {
                     Image(systemName: "arrow.left.and.right")
-                    Slider(value: $recipe.crop.x, in: 0...1)
+                    Slider(value: $editor.recipe.crop.x, in: 0...1)
                         .accessibilityLabel("Posición horizontal")
                 }
                 HStack {
@@ -863,42 +870,6 @@ struct EditorView: View {
         }
     }
 
-    @MainActor private func resetHistory(_ initial: EditRecipe) {
-        historyCurrent = initial
-        historyPast = []
-        historyFuture = []
-        lastHistoryChange = nil
-    }
-
-    @MainActor private func recordHistory(_ next: EditRecipe) {
-        guard next != historyCurrent else { return }
-        let now = Date()
-        let grouped = interacting && (lastHistoryChange.map { now.timeIntervalSince($0) < 0.4 } ?? false)
-        if !grouped {
-            historyPast.append(historyCurrent)
-            if historyPast.count > 50 { historyPast.removeFirst() }
-        }
-        historyCurrent = next
-        historyFuture = []
-        lastHistoryChange = interacting ? now : nil
-    }
-
-    @MainActor private func undoEdit() {
-        guard let previous = historyPast.popLast() else { return }
-        historyFuture.append(historyCurrent)
-        historyCurrent = previous
-        lastHistoryChange = nil
-        recipe = previous
-    }
-
-    @MainActor private func redoEdit() {
-        guard let next = historyFuture.popLast() else { return }
-        historyPast.append(historyCurrent)
-        historyCurrent = next
-        lastHistoryChange = nil
-        recipe = next
-    }
-
     @MainActor private func notify(_ text: String) {
         message = text
         showMessage = true
@@ -922,7 +893,7 @@ struct EditorView: View {
                 sessionWrite?.cancel()
                 sessionID = nil
                 beforeObjectRemoval = nil
-                resetHistory(recipe)
+                editor.resetHistory(recipe)
                 original = data
                 originalPreview = UIImage(cgImage: base)
                 info = details
@@ -962,7 +933,7 @@ struct EditorView: View {
                 adaptiveProfile = profile
                 sessionWrite?.cancel()
                 sessionID = nil
-                resetHistory(capturedRecipe)
+                editor.resetHistory(capturedRecipe)
                 recipe = capturedRecipe
                 preview = nil
                 reviewed = nil

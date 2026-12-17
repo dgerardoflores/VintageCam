@@ -1,696 +1,29 @@
 import AVFoundation
-import CoreMotion
 import CoreImage
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 import MediaPlayer
 
-private enum CameraFlash: String, CaseIterable, Sendable {
-    case auto, on, off
-    var mode: AVCaptureDevice.FlashMode {
-        switch self { case .auto: return .auto; case .on: return .on; case .off: return .off }
-    }
-    var title: String {
-        switch self { case .auto: return "Automático"; case .on: return "Activado"; case .off: return "Apagado" }
-    }
-    var symbol: String {
-        switch self { case .auto: return "bolt.badge.a"; case .on: return "bolt.fill"; case .off: return "bolt.slash" }
-    }
-}
-
-private enum ZoomQuality: Equatable, Sendable {
-    case native, standard, digital, unknown
-
-    var title: String {
-        switch self {
-        case .native: return "Punto nativo"
-        case .standard: return "Ampliación moderada"
-        case .digital: return "Posible pérdida de detalle"
-        case .unknown: return "Calidad sin estimar"
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .native: return "checkmark.circle"
-        case .standard: return "circle"
-        case .digital: return "exclamationmark.triangle"
-        case .unknown: return "questionmark.circle"
-        }
-    }
-}
-
-private struct ZoomQualityInfo: Equatable, Sendable {
-    var native: [CGFloat] = []
-    var upscale: CGFloat?
-
-    func quality(at zoom: CGFloat) -> ZoomQuality {
-        guard zoom.isFinite, zoom > 0 else { return .unknown }
-        if native.contains(where: { abs($0 - zoom) <= max(0.015, $0 * 0.01) }) {
-            return .native
-        }
-        guard let upscale else { return .unknown }
-        return zoom > upscale + 0.015 ? .digital : .standard
-    }
-}
-
-private struct CaptureCapabilities: Sendable {
-    var heif = false
-    var flash: [CameraFlash] = [.off]
-    var minBias: Float = 0
-    var maxBias: Float = 0
-    var canLock = false
-    var lowLightBoost = false
-}
-
-// La sesión, los fotogramas y la configuración se gestionan en una cola dedicada.
-private final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
-                                    AVCapturePhotoCaptureDelegate, AVCaptureFileOutputRecordingDelegate, @unchecked Sendable {
-    private let queue = DispatchQueue(label: "com.vintagecam.camera")
-    private let session = AVCaptureSession()
-    private let video = AVCaptureVideoDataOutput()
-    private let photos = AVCapturePhotoOutput()
-    private let movie = AVCaptureMovieFileOutput()
-    private var micInput: AVCaptureDeviceInput?
-    private var recordingMode: VideoAudioMode?
-    var onVideoStarted: (@Sendable () -> Void)?
-    var onVideoFinished: (@Sendable (Result<URL, Error>) -> Void)?
-    private var input: AVCaptureDeviceInput?
-    private var recipe = EditRecipe()
-    private var profile = AdaptiveProfile.fixed
-    private var lastFrame: CFTimeInterval = 0
-    private var lastAnalysis: CFTimeInterval = 0
-    private var adaptive = true
-    private let composition = CompositionAnalyzer()
-    private var guideEnabled = false
-    private var zoomSuggestions = true
-    private var guideGeneration = 0
-    private var lastGuide: CFTimeInterval = 0
-    private var guideResume: CFTimeInterval = 0
-    var onGuidance: (@Sendable (CompositionHint?) -> Void)?
-    private var position: AVCaptureDevice.Position = .back
-    var onFrame: (@Sendable (CGImage) -> Void)?
-    var onCapture: (@Sendable (Result<Data, Error>) -> Void)?
-    var onError: (@Sendable (String) -> Void)?
-    var onZoom: (@Sendable (CGFloat, CGFloat, CGFloat, [CGFloat]) -> Void)?
-    var onZoomQuality: (@Sendable (ZoomQualityInfo) -> Void)?
-    private var lastZoomQuality: ZoomQualityInfo?
-    private var lastQualityCheck: CFTimeInterval = 0
-    var onCapabilities: (@Sendable (CaptureCapabilities) -> Void)?
-    var onLock: (@Sendable (Bool) -> Void)?
-    private var flash: CameraFlash = .auto
-    private var night = false
-    private let cameraMotion = CMMotionManager()
-    private var sharpnessEnabled = true
-    private var motionAverage = 0.0
-    private var motionRisk = false
-    private var riskFrames = 0
-    var onMotionRisk: (@Sendable (Bool) -> Void)?
-    private var captureGeneration = 0
-    private var focusLocked = false
-
-    private func zoomMultiplier(_ device: AVCaptureDevice) -> CGFloat {
-        if #available(iOS 18.0, *) { return device.displayVideoZoomFactorMultiplier }
-        return device.constituentDevices.first?.deviceType == .builtInUltraWideCamera ? 0.5 : 1
-    }
-
-    func setGuide(enabled: Bool, zoomSuggestions: Bool) {
-        queue.async {
-            self.guideEnabled = enabled
-            self.zoomSuggestions = zoomSuggestions
-            self.guideGeneration += 1
-            self.lastGuide = 0
-            self.onGuidance?(nil)
-        }
-    }
-
-    private func zoomChoices(_ device: AVCaptureDevice) -> [CGFloat] {
-        let multiplier = zoomMultiplier(device)
-        let minimum = device.minAvailableVideoZoomFactor * multiplier
-        let maximum = device.maxAvailableVideoZoomFactor * multiplier
-        let switches = device.virtualDeviceSwitchOverVideoZoomFactors.map { CGFloat(truncating: $0) * multiplier }
-        let secondary = device.activeFormat.secondaryNativeResolutionZoomFactors.map { $0 * multiplier }
-        let choices = ([0.5, 1, 2, 3, 5] as [CGFloat] + switches + secondary)
-            .filter { $0 >= minimum - 0.001 && $0 <= maximum + 0.001 }
-            .sorted()
-            .reduce(into: [CGFloat]()) { result, value in
-                if !result.contains(where: { abs($0-value) < 0.05 }) { result.append(value) }
-            }
-        return choices
-    }
-
-    private func publishZoomQuality(_ device: AVCaptureDevice) {
-        let multiplier = zoomMultiplier(device)
-        let switches = device.virtualDeviceSwitchOverVideoZoomFactors.map { CGFloat(truncating: $0) }
-        let secondary = device.activeFormat.secondaryNativeResolutionZoomFactors
-        let native = ([CGFloat(1)] + switches + secondary).map { $0 * multiplier }.sorted()
-        let threshold = device.activeFormat.videoZoomFactorUpscaleThreshold * multiplier
-        let info = ZoomQualityInfo(native: native, upscale: threshold.isFinite && threshold > 0 ? threshold : nil)
-        if info != lastZoomQuality {
-            lastZoomQuality = info
-            onZoomQuality?(info)
-        }
-    }
-
-    private func publishZoom(_ device: AVCaptureDevice) {
-        let multiplier = zoomMultiplier(device)
-        publishZoomQuality(device)
-        onZoom?(device.videoZoomFactor * multiplier, device.minAvailableVideoZoomFactor * multiplier,
-                device.maxAvailableVideoZoomFactor * multiplier, zoomChoices(device))
-    }
-
-    func zoom(to displayed: CGFloat) {
-        queue.async {
-            guard let device = self.input?.device else { return }
-            // Let the preview settle after a manual zoom before offering new advice.
-            self.guideGeneration += 1
-            self.guideResume = CACurrentMediaTime() + 2
-            self.onGuidance?(nil)
-            let raw = displayed / self.zoomMultiplier(device)
-            let factor = min(device.maxAvailableVideoZoomFactor, max(device.minAvailableVideoZoomFactor, raw))
-            do {
-                try device.lockForConfiguration()
-                device.videoZoomFactor = factor
-                device.unlockForConfiguration()
-                self.publishZoom(device)
-            } catch { self.onError?("No se pudo ajustar el zoom.") }
-        }
-    }
-
-    func setSharpnessEnabled(_ enabled: Bool) {
-        queue.async {
-            self.sharpnessEnabled = enabled
-            self.updateCameraMotion()
-            if !enabled {
-                self.motionAverage = 0
-                self.motionRisk = false
-                self.riskFrames = 0
-                self.onMotionRisk?(false)
-            }
-        }
-    }
-
-    func setCaptureOptions(flash: CameraFlash, night: Bool) {
-        queue.async {
-            self.flash = flash
-            self.night = night
-            self.updateCameraMotion()
-            guard let device = self.input?.device, device.isLowLightBoostSupported else { return }
-            do {
-                try device.lockForConfiguration()
-                device.automaticallyEnablesLowLightBoostWhenAvailable = night
-                device.unlockForConfiguration()
-            } catch { self.onError?("No se pudo ajustar la luz baja.") }
-        }
-    }
-
-    private func updateCameraMotion() {
-        if (night || sharpnessEnabled) && session.isRunning && cameraMotion.isDeviceMotionAvailable {
-            if !cameraMotion.isDeviceMotionActive {
-                cameraMotion.deviceMotionUpdateInterval = 1.0 / 30
-                cameraMotion.startDeviceMotionUpdates()
-            }
-        } else { cameraMotion.stopDeviceMotionUpdates() }
-    }
-
-    private func assessMotion() {
-        guard sharpnessEnabled, let device = input?.device, let rate = cameraMotion.deviceMotion?.rotationRate else { return }
-        let speed = sqrt(rate.x * rate.x + rate.y * rate.y + rate.z * rate.z)
-        motionAverage = motionAverage * 0.65 + speed * 0.35
-        let field = max(0.2, Double(device.activeFormat.videoFieldOfView) * .pi / 180)
-        let exposure = CMTimeGetSeconds(device.exposureDuration)
-        guard exposure.isFinite, exposure > 0 else { return }
-        let smear = motionAverage * min(exposure, 0.5) * 800
-            * Double(device.videoZoomFactor) / field
-        let risky = motionAverage > 0.12 && smear > (motionRisk ? 0.9 : 1.5)
-        if risky == motionRisk { riskFrames = 0 }
-        else {
-            riskFrames += 1
-            if riskFrames >= (risky ? 3 : 5) {
-                motionRisk = risky
-                riskFrames = 0
-                onMotionRisk?(risky)
-            }
-        }
-    }
-
-    func exposure(_ bias: Float) {
-        queue.async {
-            guard let device = self.input?.device else { return }
-            let value = min(device.maxExposureTargetBias, max(device.minExposureTargetBias, bias))
-            do {
-                try device.lockForConfiguration()
-                device.setExposureTargetBias(value, completionHandler: nil)
-                device.unlockForConfiguration()
-            } catch { self.onError?("No se pudo ajustar la exposición.") }
-        }
-    }
-
-    func lockFocus() {
-        queue.async {
-            guard let device = self.input?.device,
-                  device.isFocusModeSupported(.locked), device.isExposureModeSupported(.locked) else { return }
-            do {
-                try device.lockForConfiguration()
-                device.focusMode = .locked
-                device.exposureMode = .locked
-                device.unlockForConfiguration()
-                self.focusLocked = true
-                self.onLock?(true)
-            } catch { self.onError?("No se pudo bloquear el enfoque.") }
-        }
-    }
-
-    func focus(at point: CGPoint) {
-        queue.async {
-            guard let device = self.input?.device else { return }
-            // Video buffers are rotated 90° for portrait display and mirrored for the front camera.
-            let x = self.position == .front ? 1 - point.x : point.x
-            let sensor = CGPoint(x: min(1, max(0, point.y)), y: min(1, max(0, 1-x)))
-            do {
-                try device.lockForConfiguration()
-                self.focusLocked = false
-                self.onLock?(false)
-                if device.isFocusPointOfInterestSupported {
-                    device.focusPointOfInterest = sensor
-                    if device.isFocusModeSupported(.autoFocus) { device.focusMode = .autoFocus }
-                }
-                if device.isExposurePointOfInterestSupported {
-                    device.exposurePointOfInterest = sensor
-                    if device.isExposureModeSupported(.continuousAutoExposure) { device.exposureMode = .continuousAutoExposure }
-                }
-                device.unlockForConfiguration()
-            } catch { self.onError?("No se pudo ajustar el enfoque.") }
-        }
-    }
-
-    func update(_ recipe: EditRecipe, adaptive: Bool) {
-        queue.async {
-            self.recipe = recipe
-            self.adaptive = adaptive
-            self.lastAnalysis = 0
-        }
-    }
-
-    func start() {
-        queue.async {
-            // Keep other apps' audio playing during photo capture.
-            if #available(iOS 18.0, *) {
-                self.session.configuresApplicationAudioSessionToMixWithOthers = true
-            } else {
-                self.session.automaticallyConfiguresApplicationAudioSession = false
-                try? AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
-            }
-            guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else {
-                self.onError?("Permite el acceso a la cámara en Ajustes.")
-                return
-            }
-            if self.input == nil { self.configure(position: self.position) }
-            if self.input != nil && !self.session.isRunning { self.session.startRunning() }
-            self.updateCameraMotion()
-        }
-    }
-
-    func startVideo(mode: VideoAudioMode) {
-        queue.async {
-            guard self.session.isRunning, !self.movie.isRecording else { return }
-            do {
-                self.session.automaticallyConfiguresApplicationAudioSession = false
-                let audio = AVAudioSession.sharedInstance()
-                if mode.usesMicrophone {
-                    try audio.setCategory(.playAndRecord, mode: .videoRecording,
-                        options: [.defaultToSpeaker, .allowBluetooth])
-                } else {
-                    try audio.setCategory(.playback, mode: .default, options: [.mixWithOthers])
-                }
-                try audio.setActive(true)
-                self.session.beginConfiguration()
-                var configured = false
-                defer { if !configured { self.session.commitConfiguration() } }
-                if #available(iOS 18.0, *) {
-                    self.session.configuresApplicationAudioSessionToMixWithOthers = !mode.usesMicrophone
-                }
-                if self.session.canSetSessionPreset(.high) { self.session.sessionPreset = .high }
-                if mode.usesMicrophone {
-                    guard let mic = AVCaptureDevice.default(for: .audio) else { throw VideoAudioExporter.Failure.unavailable }
-                    let input = try AVCaptureDeviceInput(device: mic)
-                    guard self.session.canAddInput(input) else { throw VideoAudioExporter.Failure.unavailable }
-                    self.session.addInput(input)
-                    self.micInput = input
-                }
-                guard self.session.canAddOutput(self.movie) else { throw VideoAudioExporter.Failure.export }
-                self.session.addOutput(self.movie)
-                if let connection = self.movie.connection(with: .video) {
-                    if connection.isVideoRotationAngleSupported(90) { connection.videoRotationAngle = 90 }
-                    if connection.isVideoMirroringSupported {
-                        connection.automaticallyAdjustsVideoMirroring = false
-                        connection.isVideoMirrored = self.position == .front
-                    }
-                }
-                self.session.commitConfiguration()
-                configured = true
-                self.recordingMode = mode
-                let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension("mov")
-                self.movie.startRecording(to: url, recordingDelegate: self)
-            } catch {
-                self.restorePhotoSession()
-                self.onVideoFinished?(.failure(error))
-            }
-        }
-    }
-
-    private func restorePhotoSession() {
-        session.beginConfiguration()
-        if session.outputs.contains(movie) { session.removeOutput(movie) }
-        if let micInput { session.removeInput(micInput) }
-        micInput = nil
-        if session.canSetSessionPreset(.photo) { session.sessionPreset = .photo }
-        if #available(iOS 18.0, *) {
-            session.configuresApplicationAudioSessionToMixWithOthers = true
-            session.automaticallyConfiguresApplicationAudioSession = true
-        } else {
-            try? AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
-        }
-        session.commitConfiguration()
-        recordingMode = nil
-        let audio = AVAudioSession.sharedInstance()
-        try? audio.setActive(false, options: .notifyOthersOnDeactivation)
-    }
-
-    func stopVideo() {
-        queue.async { if self.movie.isRecording { self.movie.stopRecording() } }
-    }
-
-    func fileOutput(_ output: AVCaptureFileOutput, didStartRecordingTo fileURL: URL,
-                    from connections: [AVCaptureConnection]) {
-        onVideoStarted?()
-    }
-
-    func fileOutput(_ output: AVCaptureFileOutput, didFinishRecordingTo outputFileURL: URL,
-                    from connections: [AVCaptureConnection], error: Error?) {
-        queue.async {
-            self.restorePhotoSession()
-            if let error, (error as NSError).userInfo[AVErrorRecordingSuccessfullyFinishedKey] as? Bool != true {
-                self.onVideoFinished?(.failure(error))
-            } else { self.onVideoFinished?(.success(outputFileURL)) }
-        }
-    }
-
-    func stop() {
-        queue.async {
-            if self.session.isRunning { self.session.stopRunning() }
-            self.lastFrame = 0
-            self.captureGeneration += 1
-            self.cameraMotion.stopDeviceMotionUpdates()
-            self.motionAverage = 0
-            self.motionRisk = false
-            self.riskFrames = 0
-            self.onMotionRisk?(false)
-        }
-    }
-
-    private func configure(position: AVCaptureDevice.Position) {
-        let candidates: [AVCaptureDevice.DeviceType] = position == .back
-            ? [.builtInTripleCamera, .builtInDualWideCamera, .builtInDualCamera, .builtInWideAngleCamera]
-            : [.builtInTrueDepthCamera, .builtInWideAngleCamera]
-        guard let device = candidates.compactMap({ AVCaptureDevice.default($0, for: .video, position: position) }).first,
-              let next = try? AVCaptureDeviceInput(device: device) else {
-            onError?("No se encontró una cámara disponible.")
-            return
-        }
-        session.beginConfiguration()
-        defer { session.commitConfiguration() }
-        session.sessionPreset = .photo
-        let previous = input
-        if let previous { session.removeInput(previous) }
-        guard session.canAddInput(next) else {
-            if let previous, session.canAddInput(previous) { session.addInput(previous) }
-            onError?("No se pudo cambiar de cámara.")
-            return
-        }
-        session.addInput(next)
-        input = next
-        self.position = position
-        if !session.outputs.contains(video) {
-            video.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
-            video.alwaysDiscardsLateVideoFrames = true
-            video.setSampleBufferDelegate(self, queue: queue)
-            guard session.canAddOutput(video) else { onError?("No se pudo iniciar la vista previa."); return }
-            session.addOutput(video)
-        }
-        if !session.outputs.contains(photos) {
-            guard session.canAddOutput(photos) else { onError?("No se pudo iniciar la captura."); return }
-            session.addOutput(photos)
-        }
-        photos.maxPhotoQualityPrioritization = .quality
-        for output in [video as AVCaptureOutput, photos as AVCaptureOutput] {
-            if let connection = output.connection(with: .video) {
-                if connection.isVideoRotationAngleSupported(90) { connection.videoRotationAngle = 90 }
-                if connection.isVideoMirroringSupported {
-                    connection.automaticallyAdjustsVideoMirroring = false
-                    connection.isVideoMirrored = position == .front
-                }
-            }
-        }
-        do {
-            try device.lockForConfiguration()
-            if device.isLowLightBoostSupported { device.automaticallyEnablesLowLightBoostWhenAvailable = night }
-            let normal = 1 / zoomMultiplier(device)
-            device.videoZoomFactor = min(device.maxAvailableVideoZoomFactor, max(device.minAvailableVideoZoomFactor, normal))
-            device.unlockForConfiguration()
-        } catch { onError?("No se pudo establecer el zoom inicial.") }
-        focusLocked = false
-        onLock?(false)
-        let supportedFlash = CameraFlash.allCases.filter { photos.supportedFlashModes.contains($0.mode) }
-        onCapabilities?(CaptureCapabilities(heif: photos.availablePhotoCodecTypes.contains(.hevc),
-            flash: supportedFlash.isEmpty ? [.off] : supportedFlash,
-            minBias: device.minExposureTargetBias, maxBias: device.maxExposureTargetBias,
-            canLock: device.isFocusModeSupported(.locked) && device.isExposureModeSupported(.locked),
-            lowLightBoost: device.isLowLightBoostSupported))
-        publishZoom(device)
-        lastAnalysis = 0
-        guideGeneration += 1
-        lastGuide = 0
-        onGuidance?(nil)
-    }
-
-    func switchCamera() {
-        queue.async { self.configure(position: self.position == .back ? .front : .back) }
-    }
-
-    func capture() {
-        queue.async {
-            self.captureGeneration += 1
-            self.waitForStability(attempt: 0, generation: self.captureGeneration)
-        }
-    }
-
-    // Wait at most one second in night mode for a steadier handheld exposure.
-    private func waitForStability(attempt: Int, generation: Int) {
-        guard generation == captureGeneration else { return }
-        guard session.isRunning, session.outputs.contains(photos) else {
-            onError?("La cámara todavía no está lista.")
-            return
-        }
-        if night, attempt < 5, let rate = cameraMotion.deviceMotion?.rotationRate,
-           sqrt(rate.x * rate.x + rate.y * rate.y + rate.z * rate.z) > 0.10 {
-            queue.asyncAfter(deadline: .now() + 0.2) {
-                self.waitForStability(attempt: attempt + 1, generation: generation)
-            }
-            return
-        }
-        let codec: AVVideoCodecType = photos.availablePhotoCodecTypes.contains(.hevc) ? .hevc : .jpeg
-        let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: codec])
-        settings.photoQualityPrioritization = .quality
-        let requested = night ? AVCaptureDevice.FlashMode.off : flash.mode
-        if photos.supportedFlashModes.contains(requested) { settings.flashMode = requested }
-        else { settings.flashMode = .off }
-        photos.capturePhoto(with: settings, delegate: self)
-    }
-
-    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer,
-                       from connection: AVCaptureConnection) {
-        let now = CACurrentMediaTime()
-        guard now - lastFrame >= 1.0/12, let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-        lastFrame = now
-        if now - lastQualityCheck >= 1, let device = input?.device {
-            lastQualityCheck = now
-            publishZoomQuality(device)
-        }
-        assessMotion()
-        autoreleasepool {
-            let source = CIImage(cvPixelBuffer: buffer)
-            let framed = recipe.crop.apply(to: source)
-            let scale = min(1, 800 / max(framed.extent.width, framed.extent.height))
-            let small = framed.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-            if guideEnabled, now >= guideResume, now - lastGuide >= 0.8, let device = input?.device {
-                lastGuide = now
-                let generation = guideGeneration
-                let zoom = device.videoZoomFactor * zoomMultiplier(device)
-                let choices = zoomSuggestions ? zoomChoices(device) : []
-                composition.submit(small, zoom: zoom, choices: choices) { [weak self] hint in
-                    guard let self else { return }
-                    self.queue.async {
-                        guard self.guideEnabled, self.guideGeneration == generation else { return }
-                        self.onGuidance?(hint)
-                    }
-                }
-            }
-            if adaptive && now - lastAnalysis > 0.35 {
-                let next = AdaptiveLook.analyze(small, fast: true)
-                if lastAnalysis == 0 {
-                    profile = next
-                } else {
-                    profile = AdaptiveProfile(scene: next.scene,
-                        exposure: profile.exposure * 0.65 + next.exposure * 0.35,
-                        grainScale: profile.grainScale * 0.65 + next.grainScale * 0.35,
-                        warmthCorrection: profile.warmthCorrection * 0.65 + next.warmthCorrection * 0.35)
-                }
-                lastAnalysis = now
-            }
-            let result = PhotoFilter.grade(small, recipe: recipe, profile: adaptive ? profile : .fixed,
-                                       textureScale: 0.6)
-            guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-                  let image = MetalGrade.context.createCGImage(result, from: result.extent.integral,
-                                                               format: .RGBA8, colorSpace: space) else { return }
-            onFrame?(image)
-        }
-    }
-
-    func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto,
-                     error: Error?) {
-        if let error { onCapture?(.failure(error)); return }
-        guard let data = photo.fileDataRepresentation() else {
-            onCapture?(.failure(PhotoFilter.Failure.encode)); return
-        }
-        onCapture?(.success(data))
-    }
-}
-
-@MainActor private final class LiveCameraModel: ObservableObject {
-    @Published var recording = false
-    @Published var motionRisk = false
-    @Published var capabilities = CaptureCapabilities()
-    @Published var locked = false
-    @Published var guidance: CompositionHint?
-    @Published var frame: UIImage?
-    @Published var error: String?
-    @Published var capturing = false
-    @Published var authorized = false
-    @Published var zoom: CGFloat = 1
-    @Published var minZoom: CGFloat = 1
-    @Published var maxZoom: CGFloat = 1
-    @Published var zoomChoices: [CGFloat] = [1]
-    @Published var zoomQuality = ZoomQualityInfo()
-    private let pipeline = CameraPipeline()
-
-    init() {
-        pipeline.onVideoStarted = { [weak self] in
-            Task { @MainActor in self?.recording = true; self?.videoStarted?() }
-        }
-        pipeline.onVideoFinished = { [weak self] result in
-            Task { @MainActor in
-                self?.recording = false
-                self?.videoFinished?(result)
-            }
-        }
-        pipeline.onMotionRisk = { [weak self] risk in
-            Task { @MainActor in self?.motionRisk = risk }
-        }
-        pipeline.onCapabilities = { [weak self] caps in
-            Task { @MainActor in self?.capabilities = caps }
-        }
-        pipeline.onLock = { [weak self] locked in
-            Task { @MainActor in self?.locked = locked }
-        }
-        pipeline.onGuidance = { [weak self] hint in
-            Task { @MainActor in self?.guidance = hint }
-        }
-        pipeline.onFrame = { [weak self] image in
-            Task { @MainActor in self?.frame = UIImage(cgImage: image) }
-        }
-        pipeline.onZoomQuality = { [weak self] quality in
-            Task { @MainActor in self?.zoomQuality = quality }
-        }
-        pipeline.onZoom = { [weak self] zoom, minimum, maximum, choices in
-            Task { @MainActor in
-                self?.zoom = zoom
-                self?.minZoom = minimum
-                self?.maxZoom = maximum
-                self?.zoomChoices = choices
-            }
-        }
-        pipeline.onError = { [weak self] message in
-            Task { @MainActor in self?.error = message; self?.capturing = false }
-        }
-        pipeline.onCapture = { [weak self] result in
-            Task { @MainActor in
-                guard let self else { return }
-                self.capturing = false
-                self.captureResult?(result)
-            }
-        }
-    }
-
-    var captureResult: ((Result<Data, Error>) -> Void)?
-    var videoStarted: (() -> Void)?
-    var videoFinished: ((Result<URL, Error>) -> Void)?
-    func startVideo(_ mode: VideoAudioMode) { pipeline.startVideo(mode: mode) }
-    func stopVideo() { pipeline.stopVideo() }
-
-    func start(recipe: EditRecipe, adaptive: Bool) async {
-        let allowed: Bool
-        switch AVCaptureDevice.authorizationStatus(for: .video) {
-        case .authorized: allowed = true
-        case .notDetermined: allowed = await AVCaptureDevice.requestAccess(for: .video)
-        default: allowed = false
-        }
-        guard !Task.isCancelled else { return }
-        authorized = allowed
-        guard allowed else { error = "Activa Cámara en Ajustes para usar la vista en vivo."; return }
-        pipeline.update(recipe, adaptive: adaptive)
-        pipeline.start()
-    }
-    func update(_ recipe: EditRecipe, adaptive: Bool) { pipeline.update(recipe, adaptive: adaptive) }
-    func setSharpnessEnabled(_ enabled: Bool) { pipeline.setSharpnessEnabled(enabled) }
-    func setGuide(enabled: Bool, zoomSuggestions: Bool) {
-        if !enabled { guidance = nil }
-        pipeline.setGuide(enabled: enabled, zoomSuggestions: zoomSuggestions)
-    }
-    func stop() { pipeline.stop() }
-    func switchCamera() { pipeline.switchCamera() }
-    func setZoom(_ value: CGFloat) {
-        let clamped = min(maxZoom, max(minZoom, value))
-        zoom = clamped
-        pipeline.zoom(to: clamped)
-    }
-    func focus(_ point: CGPoint) { pipeline.focus(at: point) }
-    func lockFocus() { pipeline.lockFocus() }
-    func exposure(_ bias: Float) { pipeline.exposure(bias) }
-    func captureOptions(flash: CameraFlash, night: Bool) { pipeline.setCaptureOptions(flash: flash, night: night) }
-    func capture() {
-        guard frame != nil, !capturing else { return }
-        capturing = true
-        pipeline.capture()
-    }
-}
-
 private struct PendingSharpnessPhoto: Identifiable {
     let id = UUID()
     let data: Data
     let recipe: EditRecipe
     let thumbnail: CGImage?
+    var warning = "La foto podría estar movida"
 }
 
 struct LiveCameraView: View {
     @Environment(\.dismiss) private var dismiss
-    @StateObject private var model = LiveCameraModel()
+    @StateObject private var model = CameraViewModel()
     @State private var recipe: EditRecipe
     @AppStorage("cameraGridEnabled") private var gridEnabled = true
     @AppStorage("cameraLevelEnabled") private var levelEnabled = true
     @AppStorage("compositionGuideEnabled") private var guideEnabled = false
     @AppStorage("captureSharpnessEnabled") private var sharpnessEnabled = true
+    @AppStorage("faceLightGuideEnabled") private var lightEnabled = true
+    @AppStorage("eyeCheckEnabled") private var eyesEnabled = true
+    @AppStorage("smartBurstEnabled") private var burstEnabled = false
     @AppStorage("compositionZoomSuggestions") private var zoomSuggestions = true
     @State private var showAssistantSettings = false
     @State private var showZoomHelp = false
@@ -710,6 +43,7 @@ struct LiveCameraView: View {
     @State private var reviewTask: Task<Void, Never>?
     @State private var reviewing = false
     @State private var review: PendingSharpnessPhoto?
+    @State private var reviewChoices: [PendingSharpnessPhoto] = []
     @State private var previous: PendingSharpnessPhoto?
     @State private var captureRecipe: EditRecipe?
     @State private var confirmClose = false
@@ -722,6 +56,9 @@ struct LiveCameraView: View {
     @State private var musicPlayer: AVPlayer?
     @State private var videoBusy = false
     @State private var videoMessage: String?
+    @State private var editingVideo: VideoProject?
+    @State private var videoRecipe = EditRecipe()
+    @State private var videoProfile: VideoColorProfile?
     let adaptive: Bool
     let onPhoto: (Data, EditRecipe) -> Void
 
@@ -810,19 +147,20 @@ struct LiveCameraView: View {
                             }
                         }
                     }.scrollIndicators(.hidden)
+                    .disabled(model.recording || videoBusy)
                     HStack {
                         Text("Intensidad").font(.caption)
                         Slider(value: $recipe.intensity, in: 0...1)
                             .accessibilityLabel("Intensidad del filtro en vivo")
                         Text("\(Int(recipe.intensity * 100)) %").font(.caption.monospacedDigit())
-                    }
+                    }.disabled(model.recording || videoBusy)
                     HStack {
                         Text("Formato").font(.caption)
                         Spacer()
                         Picker("Formato", selection: $recipe.crop.ratio) {
                             ForEach(SocialRatio.allCases) { ratio in Text(ratio.title).tag(ratio) }
                         }.pickerStyle(.menu)
-                    }
+                    }.disabled(model.recording || videoBusy)
                     HStack(spacing: 24) {
                     Button {
                         if countdown != nil { cancelCountdown() } else { startCapture() }
@@ -857,6 +195,19 @@ struct LiveCameraView: View {
         .foregroundStyle(.white)
         .preferredColorScheme(.dark)
         .interactiveDismissDisabled(model.recording || videoBusy)
+        .sheet(item: $editingVideo, onDismiss: {
+            Task { await model.start(recipe: recipe, adaptive: adaptive) }
+        }) { project in
+            NavigationStack {
+                VideoEditorView(project: project)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Listo") { editingVideo = nil }
+                        }
+                    }
+            }
+            .interactiveDismissDisabled()
+        }
         .confirmationDialog("Audio del video", isPresented: $showVideoModes, titleVisibility: .visible) {
             Button("Solo micrófono") { beginVideo(.microphone, music: nil) }
             Button("Solo música") { pendingVideoMode = .music; showMusicSources = true }
@@ -912,7 +263,7 @@ struct LiveCameraView: View {
                         Image(decorative: image, scale: 1).resizable().scaledToFit()
                             .frame(maxHeight: 360)
                     }
-                    Text("La foto podría estar movida")
+                    Text(photo.warning)
                         .font(.headline)
                     Text("Revisa la imagen antes de decidir.")
                         .font(.subheadline).foregroundStyle(.secondary)
@@ -921,6 +272,21 @@ struct LiveCameraView: View {
                         review = nil
                     }.buttonStyle(.borderedProminent)
                     Button("Usar esta foto") { accept(photo) }
+                    if reviewChoices.count > 1 {
+                        ScrollView(.horizontal) {
+                            HStack {
+                                ForEach(reviewChoices) { alternative in
+                                    Button { accept(alternative) } label: {
+                                        if let image = alternative.thumbnail {
+                                            Image(decorative: image, scale: 1).resizable().scaledToFill()
+                                                .frame(width: 72, height: 72).clipped()
+                                        }
+                                    }
+                                    .accessibilityLabel("Usar toma alternativa")
+                                }
+                            }
+                        }
+                    }
                 }
                 .padding()
             }
@@ -945,6 +311,7 @@ struct LiveCameraView: View {
             model.captureOptions(flash: flash, night: enabled)
         }
         .sheet(isPresented: $showAssistantSettings) { CameraAssistantSettingsView() }
+        .onChange(of: lightEnabled) { _, enabled in model.setLightEnabled(enabled) }
         .onChange(of: sharpnessEnabled) { _, enabled in model.setSharpnessEnabled(enabled) }
         .onChange(of: guideEnabled) { _, _ in
             model.setGuide(enabled: guideEnabled, zoomSuggestions: zoomSuggestions)
@@ -953,9 +320,14 @@ struct LiveCameraView: View {
             model.setGuide(enabled: guideEnabled, zoomSuggestions: zoomSuggestions)
         }
         .task {
+            model.setLightEnabled(lightEnabled)
             model.setSharpnessEnabled(sharpnessEnabled)
             model.setGuide(enabled: guideEnabled, zoomSuggestions: zoomSuggestions)
-            model.videoStarted = { videoBusy = false; musicPlayer?.play() }
+            model.videoStarted = { profile in
+                videoProfile = VideoColorProfile(profile)
+                videoBusy = false
+                musicPlayer?.play()
+            }
             model.videoFinished = { result in finishVideo(result) }
             model.captureResult = { result in
                 switch result {
@@ -1014,6 +386,12 @@ struct LiveCameraView: View {
                 }.frame(minWidth: 44, minHeight: 44)
             }
             .accessibilityLabel(timer == 0 ? "Temporizador apagado" : "Temporizador de \(timer) segundos")
+            Button { burstEnabled.toggle() } label: {
+                Label(burstEnabled ? "Ráfaga · sin flash" : "Ráfaga", systemImage: "square.stack.3d.up")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(burstEnabled ? Color.yellow : Color.white)
+            }
+            .accessibilityAddTraits(burstEnabled ? .isSelected : [])
             Spacer()
             Text(model.capabilities.heif ? "HEIF" : "JPEG")
                 .font(.caption2.weight(.semibold)).foregroundStyle(.white.opacity(0.65))
@@ -1023,6 +401,8 @@ struct LiveCameraView: View {
     private func beginVideo(_ mode: VideoAudioMode, music: URL?) {
         guard !videoBusy, !model.recording else { return }
         videoBusy = true
+        videoRecipe = recipe
+        videoProfile = nil
         Task { @MainActor in
             if mode.usesMicrophone {
                 let allowed = await AVAudioApplication.requestRecordPermission()
@@ -1064,11 +444,16 @@ struct LiveCameraView: View {
             defer { videoBusy = false; selectedMusic = nil }
             do {
                 let raw = try result.get()
-                let output = try await VideoAudioExporter.export(video: raw, music: music, mode: mode)
-                try await VideoAudioExporter.save(output)
+                var musicCopy: URL?
+                if mode.usesMusic, let music {
+                    musicCopy = try await VideoAudioExporter.copyMusic(music)
+                }
+                defer { if let musicCopy { try? FileManager.default.removeItem(at: musicCopy) } }
+                let project = try await VideoProjectStore.shared.create(from: raw, recipe: videoRecipe,
+                    profile: videoProfile, music: musicCopy, audioMode: mode)
                 try? FileManager.default.removeItem(at: raw)
-                if output != raw { try? FileManager.default.removeItem(at: output) }
-                videoMessage = "Video guardado en la fototeca."
+                model.stop()
+                editingVideo = project
             } catch { videoMessage = error.localizedDescription }
         }
     }
@@ -1076,7 +461,7 @@ struct LiveCameraView: View {
     private func startCapture() {
         guard countdown == nil, !model.capturing, !reviewing else { return }
         captureRecipe = recipe
-        guard timer > 0 else { model.capture(); return }
+        guard timer > 0 else { model.capture(burst: burstEnabled); return }
         let duration = timer
         countdown = duration
         countdownTask = Task { @MainActor in
@@ -1088,33 +473,47 @@ struct LiveCameraView: View {
             guard !Task.isCancelled else { return }
             countdown = nil
             countdownTask = nil
-            model.capture()
+            model.capture(burst: burstEnabled)
         }
     }
 
     private func accept(_ photo: PendingSharpnessPhoto) {
         review = nil
+        reviewChoices = []
         previous = nil
         onPhoto(photo.data, photo.recipe)
         dismiss()
     }
 
-    private func reviewCapture(_ data: Data) {
+    private func reviewCapture(_ frames: [Data]) {
+        guard let first = frames.first else { captureError = "No se recibió ninguna foto."; return }
         let capturedRecipe = captureRecipe ?? recipe
-        guard sharpnessEnabled else {
-            accept(PendingSharpnessPhoto(data: data, recipe: capturedRecipe, thumbnail: nil))
+        let checkEyes = eyesEnabled
+        let checkBlur = sharpnessEnabled
+        if !checkEyes && !checkBlur && frames.count == 1 {
+            accept(PendingSharpnessPhoto(data: first, recipe: capturedRecipe, thumbnail: nil))
             return
         }
         reviewing = true
         reviewTask = Task { @MainActor in
-            let result = await Task.detached(priority: .userInitiated) {
-                CaptureSharpness.review(data)
+            let candidates = await Task.detached(priority: .userInitiated) {
+                frames.map { CaptureAssistance.evaluate($0, checkEyes: checkEyes) }
+                    .sorted { $0.rank > $1.rank }
             }.value
             guard !Task.isCancelled else { return }
             reviewing = false
-            let photo = PendingSharpnessPhoto(data: data, recipe: capturedRecipe, thumbnail: result.1)
-            if result.0.verdict == .likelyBlurred { review = photo }
-            else { accept(photo) }
+            guard let best = candidates.first else { return }
+            func pending(_ candidate: AssistedCandidate) -> PendingSharpnessPhoto {
+                let warning = candidate.eyes == .likelyClosed && checkEyes
+                    ? "Alguien podría tener los ojos cerrados" : "La foto podría estar movida"
+                return PendingSharpnessPhoto(data: candidate.data, recipe: capturedRecipe,
+                                             thumbnail: candidate.thumbnail, warning: warning)
+            }
+            let photo = pending(best)
+            if (checkEyes && best.eyes == .likelyClosed) || (checkBlur && best.sharpness.verdict == .likelyBlurred) {
+                reviewChoices = candidates.map(pending)
+                review = photo
+            } else { accept(photo) }
         }
     }
 
@@ -1122,11 +521,6 @@ struct LiveCameraView: View {
         countdownTask?.cancel()
         countdownTask = nil
         countdown = nil
-    }
-
-    private func zoomTitle(_ value: CGFloat) -> String {
-        let rounded = (value * 10).rounded() / 10
-        return rounded == rounded.rounded() ? "\(Int(rounded))×" : String(format: "%.1f×", rounded)
     }
 
     private var zoomControls: some View {
@@ -1137,7 +531,7 @@ struct LiveCameraView: View {
                         let selected = abs(model.zoom - value) < 0.05
                         let quality = model.zoomQuality.quality(at: value)
                         Button { model.setZoom(value) } label: {
-                            Text(zoomTitle(value))
+                            Text(ZoomFormatting.label(value))
                                 .font(.caption.weight(.semibold).monospacedDigit())
                                 .foregroundStyle(selected ? .black : .white)
                                 .frame(minWidth: 40, minHeight: 40)
@@ -1151,11 +545,11 @@ struct LiveCameraView: View {
                                     }
                                 }
                         }
-                        .accessibilityLabel("Zoom \(zoomTitle(value)), \(quality.title)")
+                        .accessibilityLabel("Zoom \(ZoomFormatting.label(value)), \(quality.title)")
                         .accessibilityAddTraits(selected ? .isSelected : [])
                     }
                     if !model.zoomChoices.contains(where: { abs($0-model.zoom) < 0.05 }) {
-                        Text(zoomTitle(model.zoom))
+                        Text(ZoomFormatting.label(model.zoom))
                             .font(.caption.weight(.semibold).monospacedDigit())
                             .foregroundStyle(.yellow)
                     }
@@ -1223,13 +617,21 @@ struct LiveCameraView: View {
                 }
             }
             .overlay(alignment: .bottom) {
-                if model.motionRisk && focusPoint == nil {
-                    Label("Mantén el teléfono firme", systemImage: "hand.raised")
-                        .font(.caption.weight(.medium))
-                        .padding(9)
-                        .background(.black.opacity(0.65), in: Capsule())
-                        .padding(.bottom, 12)
-                        .allowsHitTesting(false)
+                if focusPoint == nil {
+                    VStack(spacing: 4) {
+                        if model.darkFace && lightEnabled {
+                            Label("Busca luz frente al rostro", systemImage: "sun.max")
+                        }
+                        if model.motionRisk {
+                            Label("Mantén el teléfono firme", systemImage: "hand.raised")
+                        }
+                    }
+                    .font(.caption.weight(.medium))
+                    .padding(9)
+                    .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 12))
+                    .padding(.bottom, 12)
+                    .opacity(model.darkFace && lightEnabled || model.motionRisk ? 1 : 0)
+                    .allowsHitTesting(false)
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 16))
@@ -1295,105 +697,6 @@ struct LiveCameraView: View {
                 }
             }
             .position(x: geo.size.width/2, y: geo.size.height/2)
-        }
-    }
-}
-
-
-// Motion updates are scoped to the level overlay while the camera is visible.
-@MainActor private final class CameraLevelMotion: ObservableObject {
-    @Published var angle: Double = 0
-    @Published var flat = false
-    @Published var bubble = CGPoint.zero
-    @Published var available = true
-    private let motion = CMMotionManager()
-
-    func start() {
-        guard motion.isDeviceMotionAvailable else { available = false; return }
-        guard !motion.isDeviceMotionActive else { return }
-        motion.deviceMotionUpdateInterval = 1.0 / 20.0
-        motion.startDeviceMotionUpdates(to: .main) { [weak self] sample, _ in
-            guard let gravity = sample?.gravity else { return }
-            Task { @MainActor in self?.update(gravity) }
-        }
-    }
-
-    private func update(_ gravity: CMAcceleration) {
-        let orientation = UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .first { $0.activationState == .foregroundActive }?.interfaceOrientation
-        var x = gravity.x, y = -gravity.y
-        switch orientation {
-        case .landscapeLeft: (x, y) = (-gravity.y, -gravity.x)
-        case .landscapeRight: (x, y) = (gravity.y, gravity.x)
-        case .portraitUpsideDown: (x, y) = (-gravity.x, gravity.y)
-        default: break
-        }
-        let isFlat = abs(gravity.z) > (flat ? 0.80 : 0.86)
-        var degrees = -atan2(x, y) * 180 / .pi
-        // A horizon line is equivalent after a half turn.
-        while degrees > 90 { degrees -= 180 }
-        while degrees < -90 { degrees += 180 }
-        if flat != isFlat { flat = isFlat }
-        if abs(degrees - angle) >= 0.25 && !isFlat { angle = degrees }
-        let next = CGPoint(x: x, y: y)
-        if abs(next.x - bubble.x) > 0.005 || abs(next.y - bubble.y) > 0.005 { bubble = next }
-    }
-
-    func stop() { motion.stopDeviceMotionUpdates() }
-}
-
-private struct CameraLevelOverlay: View {
-    @StateObject private var motion = CameraLevelMotion()
-    @Environment(\.scenePhase) private var phase
-
-    private var isLevel: Bool {
-        motion.flat ? hypot(motion.bubble.x, motion.bubble.y) < 0.035 : abs(motion.angle) < 2
-    }
-
-    private func crosshair(_ color: Color) -> some View {
-        Path { path in
-            path.move(to: CGPoint(x: 0, y: 10))
-            path.addLine(to: CGPoint(x: 20, y: 10))
-            path.move(to: CGPoint(x: 10, y: 0))
-            path.addLine(to: CGPoint(x: 10, y: 20))
-        }
-        .stroke(color, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
-        .frame(width: 20, height: 20)
-    }
-
-    var body: some View {
-        GeometryReader { geo in
-            let center = CGPoint(x: geo.size.width / 2, y: geo.size.height / 2)
-            ZStack {
-                if motion.available && motion.flat {
-                    // Two crosses coincide when the phone is parallel to the ground.
-                    crosshair(.white.opacity(0.85))
-                    crosshair(isLevel ? .yellow : .white)
-                        .offset(x: motion.bubble.x * 65, y: motion.bubble.y * 65)
-                } else if motion.available && abs(motion.angle) < 25 {
-                    // The fixed reference stays horizontal while the horizon follows gravity.
-                    HStack(spacing: 32) {
-                        Capsule().fill(.white.opacity(0.55)).frame(width: 22, height: 1)
-                        Capsule().fill(.white.opacity(0.55)).frame(width: 22, height: 1)
-                    }
-                    HStack(spacing: 24) {
-                        Capsule().fill(isLevel ? .yellow : .white).frame(width: 35, height: 2)
-                        Capsule().fill(isLevel ? .yellow : .white).frame(width: 35, height: 2)
-                    }
-                    .rotationEffect(.degrees(motion.angle))
-                }
-            }
-            .shadow(color: .black.opacity(0.65), radius: 2, x: 0, y: 1)
-            .position(center)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Nivel de cámara")
-        .accessibilityValue(isLevel ? "Nivelado" : motion.flat ? "Vista desde arriba" : "\(Int(abs(motion.angle).rounded())) grados")
-        .onAppear { if phase == .active { motion.start() } }
-        .onDisappear { motion.stop() }
-        .onChange(of: phase) { _, next in
-            if next == .active { motion.start() } else { motion.stop() }
         }
     }
 }
