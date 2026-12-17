@@ -137,22 +137,23 @@ enum PhotoFilter {
     // Solo se copian campos conocidos. Las notas privadas de la cámara se omiten.
     private static func metadata(_ properties: [String: Any], options: ExportOptions) -> [String: Any] {
         var output: [String: Any] = [kCGImagePropertyOrientation as String: 1]
-        guard options.preserveMetadata else { return output }
         func selected(_ key: CFString, keys: [CFString]) {
             guard let dict = properties[key as String] as? [String: Any] else { return }
             let allowed = Set(keys.map { $0 as String })
             let filtered = dict.filter { allowed.contains($0.key) }
             if !filtered.isEmpty { output[key as String] = filtered }
         }
-        selected(kCGImagePropertyTIFFDictionary, keys: [
-            kCGImagePropertyTIFFMake, kCGImagePropertyTIFFModel, kCGImagePropertyTIFFDateTime,
-            kCGImagePropertyTIFFArtist, kCGImagePropertyTIFFCopyright])
-        selected(kCGImagePropertyExifDictionary, keys: [
-            kCGImagePropertyExifDateTimeOriginal, kCGImagePropertyExifDateTimeDigitized,
-            kCGImagePropertyExifExposureTime, kCGImagePropertyExifFNumber,
-            kCGImagePropertyExifISOSpeedRatings, kCGImagePropertyExifFocalLength,
-            kCGImagePropertyExifExposureBiasValue, kCGImagePropertyExifFlash,
-            kCGImagePropertyExifLensModel, kCGImagePropertyExifWhiteBalance])
+        if options.preserveMetadata {
+            selected(kCGImagePropertyTIFFDictionary, keys: [
+                kCGImagePropertyTIFFMake, kCGImagePropertyTIFFModel, kCGImagePropertyTIFFDateTime,
+                kCGImagePropertyTIFFArtist, kCGImagePropertyTIFFCopyright])
+            selected(kCGImagePropertyExifDictionary, keys: [
+                kCGImagePropertyExifDateTimeOriginal, kCGImagePropertyExifDateTimeDigitized,
+                kCGImagePropertyExifExposureTime, kCGImagePropertyExifFNumber,
+                kCGImagePropertyExifISOSpeedRatings, kCGImagePropertyExifFocalLength,
+                kCGImagePropertyExifExposureBiasValue, kCGImagePropertyExifFlash,
+                kCGImagePropertyExifLensModel, kCGImagePropertyExifWhiteBalance])
+        }
         if options.preserveLocation, let gps = properties[kCGImagePropertyGPSDictionary as String] {
             output[kCGImagePropertyGPSDictionary as String] = gps
         }

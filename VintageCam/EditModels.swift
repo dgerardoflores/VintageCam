@@ -46,3 +46,63 @@ struct SavedLook: Codable, Identifiable, Sendable {
     var name: String
     var recipe: EditRecipe
 }
+
+// Keep a single recoverable editing session in private application storage.
+actor LocalEditSession {
+    static let shared = LocalEditSession()
+    private struct Record: Codable {
+        var id: UUID
+        var recipe: EditRecipe
+    }
+
+    private var directory: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("VintageCamSession", isDirectory: true)
+    }
+    private var index: URL { directory.appendingPathComponent("current.json") }
+    private func imageURL(_ id: UUID) -> URL { directory.appendingPathComponent(id.uuidString + ".image") }
+    private func record() throws -> Record {
+        try JSONDecoder().decode(Record.self, from: Data(contentsOf: index))
+    }
+
+    func available() -> Bool { (try? record()).map { FileManager.default.fileExists(atPath: imageURL($0.id).path) } ?? false }
+
+    func begin(id: UUID, image: Data, recipe: EditRecipe) throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: directory, withIntermediateDirectories: true,
+                               attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+        var folder = directory
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? folder.setResourceValues(values)
+        let previous = try? record()
+        try image.write(to: imageURL(id), options: .atomic)
+        do {
+            try JSONEncoder().encode(Record(id: id, recipe: recipe)).write(to: index, options: .atomic)
+        } catch {
+            try? fm.removeItem(at: imageURL(id))
+            throw error
+        }
+        if let previous, previous.id != id { try? fm.removeItem(at: imageURL(previous.id)) }
+    }
+
+    func update(id: UUID, recipe: EditRecipe) throws {
+        guard var current = try? record(), current.id == id else { return }
+        current.recipe = recipe
+        try JSONEncoder().encode(current).write(to: index, options: .atomic)
+    }
+
+    func restore() throws -> (Data, EditRecipe) {
+        let current = try record()
+        return (try Data(contentsOf: imageURL(current.id)), current.recipe)
+    }
+
+    func clear() throws {
+        let fm = FileManager.default
+        let current = try? record()
+        if let current, fm.fileExists(atPath: imageURL(current.id).path) {
+            try fm.removeItem(at: imageURL(current.id))
+        }
+        if fm.fileExists(atPath: index.path) { try fm.removeItem(at: index) }
+    }
+}

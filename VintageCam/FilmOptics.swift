@@ -29,22 +29,40 @@ enum FilmOptics {
         }
     }
 
+    private static let highlightKernel = CIColorKernel(source: """
+        kernel vec4 highlights(__sample pixel, float threshold) {
+            float y = dot(pixel.rgb, vec3(0.229, 0.692, 0.079));
+            float h = max(0.0, y - threshold) * smoothstep(threshold - 0.04, threshold + 0.04, y);
+            return vec4(vec3(h), 1.0);
+        }
+        """)
+
     static func halation(_ image: CIImage, source: CIImage, amount: Double,
                          radius: Double = 0.006, threshold: Double = 0.72,
                          monochrome: Bool = false) -> CIImage {
         guard amount > 0 else { return image }
         let extent = image.extent
-        let luma = CIVector(x: 0.229, y: 0.692, z: 0.079, w: 0)
-        var glow = source.applyingFilter("CIColorMatrix", parameters: [
-            "inputRVector": luma, "inputGVector": luma, "inputBVector": luma,
-            "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1),
+        let glowInput = highlightKernel?.apply(extent: extent, arguments: [source, threshold])
+        let fallback = source.applyingFilter("CIColorMatrix", parameters: [
+            "inputRVector": CIVector(x: 0.229, y: 0.692, z: 0.079, w: 0),
+            "inputGVector": CIVector(x: 0.229, y: 0.692, z: 0.079, w: 0),
+            "inputBVector": CIVector(x: 0.229, y: 0.692, z: 0.079, w: 0),
             "inputBiasVector": CIVector(x: -threshold, y: -threshold, z: -threshold, w: 0)
         ]).applyingFilter("CIColorClamp", parameters: [
             "inputMinComponents": CIVector(x: 0, y: 0, z: 0, w: 0),
             "inputMaxComponents": CIVector(x: 1, y: 1, z: 1, w: 1)
         ])
-        glow = glow.clampedToExtent().applyingFilter("CIGaussianBlur", parameters: [
-            kCIInputRadiusKey: max(1, min(extent.width, extent.height)*radius)
+        var glow = glowInput ?? fallback
+        // Two spatial scales approximate short and long scattering tails.
+        let radiusPixels = max(1, min(extent.width, extent.height)*radius)
+        let narrow = glow.clampedToExtent().applyingFilter("CIGaussianBlur", parameters: [
+            kCIInputRadiusKey: radiusPixels * 0.55
+        ]).cropped(to: extent)
+        let wide = glow.clampedToExtent().applyingFilter("CIGaussianBlur", parameters: [
+            kCIInputRadiusKey: radiusPixels * 1.8
+        ]).cropped(to: extent)
+        glow = narrow.applyingFilter("CIDissolveTransition", parameters: [
+            kCIInputTargetImageKey: wide, kCIInputTimeKey: 0.25
         ]).cropped(to: extent)
         let a = min(1, max(0, amount))
         let g = monochrome ? 0.13 : 0.055
@@ -79,9 +97,13 @@ enum FilmOptics {
     }()
 
     private static func tiledNoise(scale: CGFloat, offset: CGFloat) -> CIImage {
-        noise.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        let image = noise.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
             .transformed(by: CGAffineTransform(translationX: offset, y: offset*0.61))
-            .applyingFilter("CIAffineTile", parameters: ["inputTransform": NSValue(cgAffineTransform: .identity)])
+        #if os(macOS)
+        return image.applyingFilter("CIAffineTile")
+        #else
+        return image.applyingFilter("CIAffineTile", parameters: ["inputTransform": NSValue(cgAffineTransform: .identity)])
+        #endif
     }
 
     static func grain(_ image: CIImage, amount: Double, size: CGFloat, pixelScale: CGFloat) -> CIImage {

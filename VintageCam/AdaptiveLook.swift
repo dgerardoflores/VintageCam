@@ -33,6 +33,8 @@ struct AdaptiveProfile: Sendable {
     var subjectExposure: Double = 0
     var backgroundExposure: Double = 0
     var warmthCorrection: Double = 0
+    var medianLuma: Double = 0.5
+    var meanWarmth: Double = 0
 
     static let fixed = Self(scene: .fixed, exposure: 0, grainScale: 1)
 }
@@ -160,7 +162,8 @@ enum AdaptiveLook {
         if fast {
             let scene: AdaptiveProfile.Scene = low > 0.65 ? .lowLight : (bright > 0.55 ? .bright : (foliage > 0.55 ? .greenery : .general))
             return AdaptiveProfile(scene: scene, exposure: 0.035 * low - 0.08 * bright,
-                                   grainScale: 1 - 0.75 * low, warmthCorrection: 0.008 * warmExcess)
+                                   grainScale: 1 - 0.75 * low, warmthCorrection: 0.008 * warmExcess,
+                                   medianLuma: light, meanWarmth: warmth / Double(count))
         }
 
         let visionScale = min(1, 768 / max(extent.width, extent.height))
@@ -183,6 +186,8 @@ enum AdaptiveLook {
         var profile = AdaptiveProfile(scene: scene,
             exposure: (portrait ? 0.08 : 0.035) * low - 0.08 * bright,
             grainScale: 1 - 0.75 * low)
+        profile.medianLuma = light
+        profile.meanWarmth = warmth / Double(count)
         profile.warmthCorrection = (portrait ? 0.018 : 0.008) * warmExcess
 
         if portrait || scene == .food,

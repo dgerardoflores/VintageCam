@@ -5,6 +5,7 @@ import UIKit
 import UniformTypeIdentifiers
 
 struct EditorView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage("adaptiveVintageEnabled") private var adaptiveEnabled = true
     @State private var adaptiveProfile: AdaptiveProfile?
     @AppStorage("favoriteStyles") private var favoriteStorage = "originalVintage"
@@ -27,6 +28,13 @@ struct EditorView: View {
     @State private var reviewedRequest: EditRecipe?
     @State private var reviewedAdaptive = false
     @State private var recipe = EditRecipe()
+    @State private var historyCurrent = EditRecipe()
+    @State private var historyPast: [EditRecipe] = []
+    @State private var historyFuture: [EditRecipe] = []
+    @State private var lastHistoryChange: Date?
+    @State private var sessionID: UUID?
+    @State private var sessionAvailable = false
+    @State private var sessionWrite: Task<Void, Never>?
     @State private var favoritesOnly = false
     @State private var comparing = false
     @State private var split = 0.5
@@ -129,7 +137,19 @@ struct EditorView: View {
         .onChange(of: selection) { _, item in
             if let item { load(item) }
         }
-        .onChange(of: recipe) { _, _ in schedulePreview() }
+        .task { sessionAvailable = await LocalEditSession.shared.available() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background, let id = sessionID {
+                sessionWrite?.cancel()
+                let current = recipe
+                Task { try? await LocalEditSession.shared.update(id: id, recipe: current) }
+            }
+        }
+        .onChange(of: recipe) { _, next in
+            recordHistory(next)
+            persistRecipe(next)
+            schedulePreview()
+        }
         .onChange(of: adaptiveEnabled) { _, _ in
             thumbnails = [:]
             schedulePreview()
@@ -332,6 +352,20 @@ struct EditorView: View {
                     .frame(minHeight: 44)
             }
             .disabled(loading)
+            if sessionAvailable {
+                Button("Recuperar última sesión") { restoreSession() }
+                    .disabled(loading)
+                Button("Eliminar sesión guardada", role: .destructive) {
+                    Task {
+                        do {
+                            try await LocalEditSession.shared.clear()
+                            sessionAvailable = false
+                        } catch {
+                            notify("No se pudo eliminar la sesión guardada.")
+                        }
+                    }
+                }.font(.caption)
+            }
             Spacer(minLength: 12)
             Label("Edición local · calidad original", systemImage: "lock.shield")
                 .font(.caption)
@@ -418,7 +452,18 @@ struct EditorView: View {
 
     private var editorPanel: some View {
         VStack(spacing: 0) {
-            Spacer().frame(height: 10)
+            HStack {
+                Button { undoEdit() } label: {
+                    Label("Deshacer", systemImage: "arrow.uturn.backward")
+                }.disabled(historyPast.isEmpty)
+                Spacer()
+                Button { redoEdit() } label: {
+                    Label("Rehacer", systemImage: "arrow.uturn.forward")
+                }.disabled(historyFuture.isEmpty)
+            }
+            .font(.caption.weight(.medium))
+            .padding(.horizontal, 20)
+            .padding(.vertical, 6)
             HStack(spacing: 4) {
                 ForEach(Panel.allCases) { item in
                     Button {
@@ -455,6 +500,17 @@ struct EditorView: View {
         .background(surface, in: UnevenRoundedRectangle(topLeadingRadius: 24, topTrailingRadius: 24))
     }
 
+    private var recommendedStyles: [PhotoStyle] {
+        switch adaptiveProfile?.scene {
+        case .portrait: return [.originalVintage, .porcelain, .softPortrait]
+        case .lowLight: return [.nightFlash, .originalVintage, .silverGrain]
+        case .bright: return [.porcelain, .originalVintage, .golden35]
+        case .greenery, .landscape: return [.golden35, .originalVintage, .silverGrain]
+        case .food: return [.golden35, .porcelain, .originalVintage]
+        default: return [.originalVintage, .golden35, .porcelain]
+        }
+    }
+
     private var stylePicker: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -483,6 +539,21 @@ struct EditorView: View {
                         .font(.title3).frame(width: 40, height: 40)
                 }
                 .accessibilityLabel("Opciones de estilos")
+            }
+            if adaptiveEnabled, let profile = adaptiveProfile {
+                Text("Recomendados · " + profile.scene.rawValue)
+                    .font(.caption).foregroundStyle(.secondary)
+                ScrollView(.horizontal) {
+                    HStack(spacing: 8) {
+                        ForEach(recommendedStyles) { style in
+                            filterChip(style.name, selected: recipe.lightroom == nil && recipe.style == style) {
+                                recipe.lightroom = nil
+                                recipe.style = style
+                                comparing = false
+                            }
+                        }
+                    }
+                }.scrollIndicators(.hidden)
             }
             HStack(spacing: 8) {
                 filterChip("Todos", selected: !favoritesOnly) { favoritesOnly = false }
@@ -727,6 +798,81 @@ struct EditorView: View {
         storeLooks(looks + [SavedLook(name: name, recipe: recipe)])
     }
 
+    @MainActor private func beginSession(id: UUID, data: Data, recipe: EditRecipe) async {
+        sessionWrite?.cancel()
+        do {
+            try await LocalEditSession.shared.begin(id: id, image: data, recipe: recipe)
+            guard photoID == id else { return }
+            sessionID = id
+            sessionAvailable = true
+            if self.recipe != recipe { persistRecipe(self.recipe) }
+        } catch {
+            if photoID == id { sessionID = nil }
+        }
+    }
+
+    @MainActor private func persistRecipe(_ value: EditRecipe) {
+        guard let id = sessionID else { return }
+        sessionWrite?.cancel()
+        sessionWrite = Task {
+            do {
+                try await Task.sleep(nanoseconds: 350_000_000)
+                try Task.checkCancellation()
+                try await LocalEditSession.shared.update(id: id, recipe: value)
+            } catch { }
+        }
+    }
+
+    @MainActor private func restoreSession() {
+        loading = true
+        Task {
+            do {
+                let (data, savedRecipe) = try await LocalEditSession.shared.restore()
+                loading = false
+                loadCapture(data, recipe: savedRecipe)
+            } catch {
+                loading = false
+                notify("No se pudo recuperar la sesión.")
+            }
+        }
+    }
+
+    @MainActor private func resetHistory(_ initial: EditRecipe) {
+        historyCurrent = initial
+        historyPast = []
+        historyFuture = []
+        lastHistoryChange = nil
+    }
+
+    @MainActor private func recordHistory(_ next: EditRecipe) {
+        guard next != historyCurrent else { return }
+        let now = Date()
+        let grouped = interacting && (lastHistoryChange.map { now.timeIntervalSince($0) < 0.4 } ?? false)
+        if !grouped {
+            historyPast.append(historyCurrent)
+            if historyPast.count > 50 { historyPast.removeFirst() }
+        }
+        historyCurrent = next
+        historyFuture = []
+        lastHistoryChange = interacting ? now : nil
+    }
+
+    @MainActor private func undoEdit() {
+        guard let previous = historyPast.popLast() else { return }
+        historyFuture.append(historyCurrent)
+        historyCurrent = previous
+        lastHistoryChange = nil
+        recipe = previous
+    }
+
+    @MainActor private func redoEdit() {
+        guard let next = historyFuture.popLast() else { return }
+        historyPast.append(historyCurrent)
+        historyCurrent = next
+        lastHistoryChange = nil
+        recipe = next
+    }
+
     @MainActor private func notify(_ text: String) {
         message = text
         showMessage = true
@@ -747,6 +893,9 @@ struct EditorView: View {
                     return (base, try PhotoFilter.info(data), try PhotoFilter.analyze(data))
                 }.value
                 guard photoID == id else { return }
+                sessionWrite?.cancel()
+                sessionID = nil
+                resetHistory(recipe)
                 original = data
                 originalPreview = UIImage(cgImage: base)
                 info = details
@@ -757,6 +906,7 @@ struct EditorView: View {
                 thumbnails = [:]
                 comparing = false
                 schedulePreview()
+                await beginSession(id: id, data: data, recipe: recipe)
             } catch {
                 guard photoID == id else { return }
                 rendering = false
@@ -783,6 +933,9 @@ struct EditorView: View {
                 originalPreview = UIImage(cgImage: base)
                 info = details
                 adaptiveProfile = profile
+                sessionWrite?.cancel()
+                sessionID = nil
+                resetHistory(capturedRecipe)
                 recipe = capturedRecipe
                 preview = nil
                 reviewed = nil
@@ -791,6 +944,7 @@ struct EditorView: View {
                 comparing = false
                 panel = .filters
                 schedulePreview()
+                await beginSession(id: id, data: data, recipe: capturedRecipe)
             } catch {
                 guard photoID == id else { return }
                 rendering = false

@@ -12,6 +12,8 @@ enum QualityReview {
     private struct Metrics {
         let clipped: Double
         let detail: Double
+        let channelClipping: Double
+        let saturation: Double
     }
 
     private static func sample(_ image: CGImage, maxSide: Int = 384) -> CGImage? {
@@ -38,12 +40,16 @@ enum QualityReview {
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         let pixels = data.bindMemory(to: UInt8.self, capacity: width * height * 4)
         var luma = [Double](repeating: 0, count: width * height)
-        var clipped = 0
+        var clipped = 0, channelClipped = 0
+        var saturation = 0.0
         for i in luma.indices {
             let r = Double(pixels[i*4]) / 255, g = Double(pixels[i*4+1]) / 255
             let b = Double(pixels[i*4+2]) / 255
             luma[i] = 0.2126*r + 0.7152*g + 0.0722*b
             if luma[i] < 0.015 || luma[i] > 0.985 { clipped += 1 }
+            let hi = max(r, max(g,b)), lo = min(r, min(g,b))
+            if hi >= 254.0/255 || hi <= 1.0/255 { channelClipped += 1 }
+            if hi > 0 { saturation += (hi-lo)/hi }
         }
         var edges = 0.0
         for y in 0..<(height-1) {
@@ -53,7 +59,9 @@ enum QualityReview {
             }
         }
         return Metrics(clipped: Double(clipped)/Double(luma.count),
-                       detail: edges / Double((width-1)*(height-1)*2))
+                       detail: edges / Double((width-1)*(height-1)*2),
+                       channelClipping: Double(channelClipped)/Double(luma.count),
+                       saturation: saturation/Double(luma.count))
     }
 
     private static func aesthetic(_ image: CGImage) -> Float? {
@@ -100,12 +108,16 @@ enum QualityReview {
         if after.clipped - before.clipped > 0.035 {
             reasons.append("Se pierden luces o sombras.")
         }
+        if after.channelClipping - before.channelClipping > 0.04 {
+            reasons.append("Aumenta el recorte de canales de color.")
+        }
+        if after.saturation - before.saturation > 0.22 {
+            reasons.append("La saturación aumenta demasiado.")
+        }
         if before.detail > 0.012 && after.detail < before.detail * 0.70 {
             reasons.append("Se pierde demasiado detalle.")
         }
-        if let originalScore, let candidateScore, candidateScore < originalScore - 0.30 {
-            reasons.append("La evaluación estética bajó considerablemente.")
-        }
+        // Vision scores are informational. They do not establish fidelity to a film reference.
         if let styleReference {
             if let distance = colorDistance(candidate, styleReference) {
                 if distance > 0.075 {
@@ -131,12 +143,6 @@ extension QualityReview {
         var originalRecipe = EditRecipe(intensity: 0)
         originalRecipe.crop = recipe.crop
         let original = try PhotoFilter.preview(data, recipe: originalRecipe, maxPixelSize: size)
-        let reference: CGImage?
-        if recipe.lightroom == nil && recipe.style == .originalVintage && recipe.intensity > 0 {
-            reference = try PhotoFilter.preview(data, recipe: recipe, maxPixelSize: 512, profile: .fixed)
-        } else {
-            reference = nil
-        }
         var last = Report(accepted: false, visionUsed: false, reasons: ["No se pudo revisar la imagen."])
         let factors = (recipe.lightroom == nil && recipe.style == .unfiltered) || recipe.intensity == 0 ? [1.0] : [1.0, 0.85, 0.70]
         for factor in factors {
@@ -144,7 +150,7 @@ extension QualityReview {
             var effective = recipe
             effective.intensity = recipe.intensity * factor
             let image = try PhotoFilter.preview(data, recipe: effective, maxPixelSize: size, profile: profile)
-            last = evaluate(original: original, candidate: image, styleReference: reference)
+            last = evaluate(original: original, candidate: image)
             if last.accepted {
                 return Preview(image: image, original: original, recipe: effective, report: last)
             }

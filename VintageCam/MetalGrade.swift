@@ -32,9 +32,9 @@ enum MetalGrade {
 
     static var referenceAvailable: Bool { referenceCube != nil }
 
-    private static func calibratedVintage(_ input: CIImage) -> CIImage {
+    private static func calibratedVintage(_ input: CIImage, profile: AdaptiveProfile) -> CIImage {
         guard let cube = referenceCube,
-              let space = CGColorSpace(name: CGColorSpace.linearSRGB) else { return Polaroid600Look.apply(input) }
+              let space = CGColorSpace(name: CGColorSpace.linearSRGB) else { return Polaroid600Look.apply(input, profile: profile) }
         return input.applyingFilter("CIColorCubeWithColorSpace", parameters: [
             "inputCubeDimension": 33,
             "inputCubeData": cube,
@@ -48,7 +48,7 @@ enum MetalGrade {
         guard style != .unfiltered, amount > 0 else { return input }
         let extent = input.extent
         if style == .polaroid600 {
-            var developed = Polaroid600Look.apply(input)
+            var developed = Polaroid600Look.apply(input, profile: adaptive)
             if adaptive.exposure != 0 {
                 developed = developed.applyingFilter("CIExposureAdjust", parameters: [
                     kCIInputEVKey: adaptive.exposure
@@ -67,22 +67,21 @@ enum MetalGrade {
             ]).cropped(to: extent)
         }
         if style == .originalVintage {
-            var graded = calibratedVintage(input)
-            if adaptive.exposure != 0 {
-                graded = graded.applyingFilter("CIExposureAdjust", parameters: [
-                    kCIInputEVKey: adaptive.exposure
-                ]).cropped(to: extent)
-            }
-            graded = AdaptiveLook.applyScene(graded, profile: adaptive, preserveColor: true)
-            graded = AdaptiveLook.protectSkin(graded, original: input, profile: adaptive, strength: 0.06)
-            graded = FilmOptics.grain(graded, amount: 0.012 * max(0, min(2, grain)) * adaptive.grainScale,
+            // Keep the calibrated reference stable until scene adaptation is validated on real pairs.
+            var graded = calibratedVintage(input, profile: .fixed)
+            graded = FilmOptics.grain(graded, amount: 0.012 * max(0, min(2, grain)),
                                       size: 1, pixelScale: textureScale)
             if amount == 1 { return graded }
             return input.applyingFilter("CIDissolveTransition", parameters: [
                 kCIInputTargetImageKey: graded, kCIInputTimeKey: amount
             ]).cropped(to: extent)
         }
-        var developed = FilmEmulsion.apply(input, style: style)
+        var developed: CIImage
+        if [.golden35, .nightFlash, .chrome80, .cinemaTeal, .nightCity].contains(style), let cube = FilmEmulsion.cube(style) {
+            developed = AdaptiveCube.apply(input, base: cube, style: style, profile: adaptive)
+        } else {
+            developed = FilmEmulsion.apply(input, style: style)
+        }
         if adaptive.exposure != 0 {
             developed = developed.applyingFilter("CIExposureAdjust", parameters: [
                 kCIInputEVKey: adaptive.exposure]).cropped(to: extent)
@@ -170,13 +169,7 @@ private enum Polaroid600Look {
         return rgba.withUnsafeBytes { Data($0) }
     }()
 
-    static func apply(_ input: CIImage) -> CIImage {
-        let extent = input.extent
-        guard let space = CGColorSpace(name: CGColorSpace.linearSRGB) else { return input }
-        let color = input.applyingFilter("CIColorCubeWithColorSpace", parameters: [
-            "inputCubeDimension": 33, "inputCubeData": cube,
-            "inputColorSpace": space, "inputExtrapolate": true
-        ]).cropped(to: extent)
-        return color
+    static func apply(_ input: CIImage, profile: AdaptiveProfile) -> CIImage {
+        AdaptiveCube.apply(input, base: cube, style: .polaroid600, profile: profile)
     }
 }
