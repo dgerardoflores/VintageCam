@@ -52,3 +52,7 @@ OPENBLAS_NUM_THREADS=1 python3 tools/calibrate_vintage.py entrada.jpg referencia
 ```
 
 Las fotos privadas de calibración no forman parte del repositorio. La tabla es RGBA Float32 lineal, de 33 puntos por eje, con el canal rojo como eje rápido.
+
+## Versión 5.0
+
+La interfaz organiza la edición alrededor de una vista previa amplia. Los controles se agrupan en Filtros, Ajustes y Salida. La barra superior permite cambiar la foto y guardar una copia desde cualquier panel. La comparación se activa sobre la foto y admite arrastrar el divisor. Los favoritos y estilos guardados se gestionan desde el panel de filtros.
