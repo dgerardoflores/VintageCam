@@ -70,6 +70,16 @@ def samples(entry, base, rng, count):
     aligned = cv2.warpPerspective(src, H, (w, h), flags=cv2.INTER_LINEAR)
     valid = cv2.warpPerspective(np.full(src.shape[:2], 255, np.uint8), H, (w, h))
     valid = cv2.erode((valid == 255).astype(np.uint8), np.ones((13, 13), np.uint8)).astype(bool)
+    # Exclude pale, low-chroma frame regions connected to the reference boundary.
+    # A manual crop remains available for textured or non-white frames.
+    pale = ((ref.min(axis=2) >= 205) & ((ref.max(axis=2).astype(int) - ref.min(axis=2)) <= 38)).astype(np.uint8)
+    _, labels = cv2.connectedComponents(pale, connectivity=8)
+    border_labels = np.unique(np.concatenate([labels[0], labels[-1], labels[:, 0], labels[:, -1]]))
+    border_labels = border_labels[border_labels != 0]
+    if len(border_labels):
+        frame = np.isin(labels, border_labels).astype(np.uint8)
+        frame = cv2.dilate(frame, np.ones((9, 9), np.uint8)).astype(bool)
+        valid &= ~frame
     # Blur reduces sensitivity to JPEG grain and subpixel misregistration.
     a = cv2.GaussianBlur(aligned, (0, 0), 2).astype(np.float32) / 255
     b = cv2.GaussianBlur(ref, (0, 0), 2).astype(np.float32) / 255

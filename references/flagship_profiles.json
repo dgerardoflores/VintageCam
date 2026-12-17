@@ -1,0 +1,10 @@
+{
+  "version": 2,
+  "profiles": [
+    {"id": "originalVintage", "name": "Vintage Original", "use": "Referencia personal calibrada"},
+    {"id": "polaroid600", "name": "Polaroid 600", "use": "Color instantáneo inspirado en película"},
+    {"id": "golden35", "name": "Golden 35mm", "use": "Calidez para viajes y retratos"},
+    {"id": "nightCity", "name": "Cinema Night", "use": "Noche y luces urbanas"},
+    {"id": "chrome80", "name": "Chrome", "use": "Color intenso y contraste"}
+  ]
+}

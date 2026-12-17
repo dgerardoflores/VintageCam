@@ -1,0 +1,16 @@
+{
+  "scenes": [
+    {
+      "id": "retrato-001",
+      "vintage": "exports/retrato-001-vintage.jpg",
+      "vsco": "exports/retrato-001-vsco.jpg",
+      "lightroom": "exports/retrato-001-lightroom.jpg"
+    },
+    {
+      "id": "noche-001",
+      "vintage": "exports/noche-001-vintage.jpg",
+      "vsco": "exports/noche-001-vsco.jpg",
+      "lightroom": "exports/noche-001-lightroom.jpg"
+    }
+  ]
+}
