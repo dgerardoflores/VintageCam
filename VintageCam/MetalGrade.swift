@@ -16,20 +16,60 @@ enum MetalGrade {
         return CIContext(options: options)
     }()
 
+    // Tabla calibrada con una pareja de referencia. RGBA Float32 lineal, rojo como eje rápido.
+    private static let referenceCube: Data? = {
+        guard let url = Bundle.main.url(forResource: "VintageReference", withExtension: "lut"),
+              let data = try? Data(contentsOf: url),
+              data.count == 33 * 33 * 33 * 4 * MemoryLayout<Float>.size else { return nil }
+        return data
+    }()
+
+    private static func calibratedVintage(_ input: CIImage) -> CIImage {
+        guard let cube = referenceCube,
+              let space = CGColorSpace(name: CGColorSpace.linearSRGB) else { return input }
+        return input.applyingFilter("CIColorCubeWithColorSpace", parameters: [
+            "inputCubeDimension": 33,
+            "inputCubeData": cube,
+            "inputColorSpace": space,
+            "inputExtrapolate": true
+        ]).cropped(to: input.extent)
+    }
+
+    // Mezcla ruido neutro con baja opacidad para evitar sumar una capa opaca.
+    private static func addingGrain(_ image: CIImage, amount: Double) -> CIImage {
+        guard amount > 0, let random = CIFilter(name: "CIRandomGenerator")?.outputImage else { return image }
+        let extent = image.extent
+        let gray = random.cropped(to: extent).applyingFilter("CIColorControls", parameters: [
+            kCIInputSaturationKey: 0
+        ])
+        let textured = gray.applyingFilter("CISoftLightBlendMode", parameters: [
+            kCIInputBackgroundImageKey: image
+        ]).cropped(to: extent)
+        return image.applyingFilter("CIDissolveTransition", parameters: [
+            kCIInputTargetImageKey: textured, kCIInputTimeKey: min(0.08, amount)
+        ]).cropped(to: extent)
+    }
+
     static func apply(_ input: CIImage, style: PhotoStyle, intensity: Double, grain: Double) -> CIImage {
         let amount = min(1, max(0, intensity))
         guard style != .unfiltered, amount > 0 else { return input }
         let extent = input.extent
-        let original = style == .originalVintage
+        if style == .originalVintage {
+            let graded = addingGrain(calibratedVintage(input), amount: 0.012 * max(0, min(2, grain)))
+            if amount == 1 { return graded }
+            return input.applyingFilter("CIDissolveTransition", parameters: [
+                kCIInputTargetImageKey: graded, kCIInputTimeKey: amount
+            ]).cropped(to: extent)
+        }
         let r = style.recipe
-        let saturation = original ? 0.84 : Double(r.saturation)
-        let contrast = original ? 0.94 : Double(r.contrast)
-        let lift = original ? 0.006 : Double(r.lift) * 0.35
-        let warmth = original ? 0.025 : Double(r.warmth)
-        let tint = original ? 0.003 : Double(r.tint)
-        let teal = original ? 0 : Double(r.shadowTeal)
-        let gold = original ? 0 : Double(r.highlightGold)
-        let exposure = original ? 1 : Double(r.exposure)
+        let saturation = Double(r.saturation)
+        let contrast = Double(r.contrast)
+        let lift = Double(r.lift) * 0.35
+        let warmth = Double(r.warmth)
+        let tint = Double(r.tint)
+        let teal = Double(r.shadowTeal)
+        let gold = Double(r.highlightGold)
+        let exposure = Double(r.exposure)
         var ci = input.applyingFilter("CIColorControls", parameters: [
             kCIInputSaturationKey: saturation, kCIInputContrastKey: contrast])
         let red = CGFloat(1 + warmth*1.25)
@@ -50,25 +90,14 @@ enum MetalGrade {
             "inputBiasVector": CIVector(x: CGFloat(lift)-s+t*0.5,
                                        y: CGFloat(lift)+0.35*s-t*0.5,
                                        z: CGFloat(lift)+0.5*s+t*0.5, w: 0)])
-        let vignette = original ? 0.045 : Double(r.vignette)
+        let vignette = Double(r.vignette)
         if vignette > 0 {
             ci = ci.applyingFilter("CIVignette", parameters: [
                 kCIInputRadiusKey: min(extent.width, extent.height)*0.78,
                 kCIInputIntensityKey: vignette*4]).cropped(to: extent)
         }
-        let grainAmount = (original ? 0.016 : Double(r.grain)*0.4) * max(0, min(2, grain))
-        if grainAmount > 0 {
-            let n = CGFloat(grainAmount)
-            let noise = CIFilter(name: "CIRandomGenerator")!.outputImage!.cropped(to: extent)
-                .applyingFilter("CIColorMatrix", parameters: [
-                    "inputRVector": CIVector(x: n, y: 0, z: 0, w: 0),
-                    "inputGVector": CIVector(x: n, y: 0, z: 0, w: 0),
-                    "inputBVector": CIVector(x: n, y: 0, z: 0, w: 0),
-                    "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0),
-                    "inputBiasVector": CIVector(x: -n/2, y: -n/2, z: -n/2, w: 1)])
-            ci = noise.applyingFilter("CIAdditionCompositing",
-                                      parameters: [kCIInputBackgroundImageKey: ci]).cropped(to: extent)
-        }
+        let grainAmount = Double(r.grain) * 0.4 * max(0, min(2, grain))
+        ci = addingGrain(ci, amount: grainAmount)
         if amount < 1 {
             // Interpolación lineal de las dos imágenes, conservando rango extendido.
             let a = CGFloat(amount)
