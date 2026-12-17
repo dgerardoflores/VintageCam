@@ -19,3 +19,6 @@ __pycache__/
 *.py[cod]
 .venv/
 tools/local/
+
+# Downloaded Core ML weights (see tools/fetch_lama.py)
+VintageCam/LocalModels/

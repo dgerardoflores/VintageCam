@@ -1,0 +1,7 @@
+LaMa image inpainting
+Upstream: https://github.com/advimman/lama
+Paper: Resolution-robust Large Mask Inpainting with Fourier Convolutions
+Core ML conversion: https://huggingface.co/mlboydaisuke/LaMa-CoreML
+Revision: 5ed76e3799ab4cad31381750d29880c267477e18
+License declared by upstream and conversion: Apache-2.0.
+The model is used for local inference. VintageCam provides its own masking and compositing.

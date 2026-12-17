@@ -42,6 +42,8 @@ struct EditorView: View {
     @State private var rendering = false
     @State private var saving = false
     @State private var showCamera = false
+    @State private var showObjectRemoval = false
+    @State private var beforeObjectRemoval: Data?
     @State private var sharing = false
     @State private var shareItem: SharedPhoto?
     @State private var shareURL: URL?
@@ -163,6 +165,14 @@ struct EditorView: View {
         .fileImporter(isPresented: $importingPresets, allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
             importPresets(result)
         }
+        .sheet(isPresented: $showObjectRemoval) {
+            if let original, let originalPreview {
+                ObjectRemovalView(data: original, image: originalPreview) { output in
+                    beforeObjectRemoval = original
+                    loadCapture(output, recipe: recipe)
+                }
+            }
+        }
         .sheet(isPresented: $showPresets) {
             NavigationStack {
                 List {
@@ -254,6 +264,17 @@ struct EditorView: View {
         HStack(spacing: 12) {
             if original != nil {
                 Menu {
+                    Button { showObjectRemoval = true } label: {
+                        Label("Eliminar objetos con IA", systemImage: "wand.and.stars")
+                    }
+                    if beforeObjectRemoval != nil {
+                        Button("Restaurar antes de borrar", systemImage: "arrow.uturn.backward") {
+                            if let previous = beforeObjectRemoval {
+                                beforeObjectRemoval = nil
+                                loadCapture(previous, recipe: recipe)
+                            }
+                        }
+                    }
                     PhotosPicker(selection: $selection, matching: .images, preferredItemEncoding: .current) {
                         Label("Elegir de Fotos", systemImage: "photo")
                     }
@@ -456,6 +477,11 @@ struct EditorView: View {
                 Button { undoEdit() } label: {
                     Label("Deshacer", systemImage: "arrow.uturn.backward")
                 }.disabled(historyPast.isEmpty)
+                Spacer()
+                Button { showObjectRemoval = true } label: {
+                    Label("Borrar IA", systemImage: "wand.and.stars")
+                }
+                .disabled(loading || rendering || saving || sharing)
                 Spacer()
                 Button { redoEdit() } label: {
                     Label("Rehacer", systemImage: "arrow.uturn.forward")
@@ -895,6 +921,7 @@ struct EditorView: View {
                 guard photoID == id else { return }
                 sessionWrite?.cancel()
                 sessionID = nil
+                beforeObjectRemoval = nil
                 resetHistory(recipe)
                 original = data
                 originalPreview = UIImage(cgImage: base)
