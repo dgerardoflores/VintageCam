@@ -1,0 +1,26 @@
+# Vintage Cam
+
+App nativa de iPhone en SwiftUI para seleccionar una foto, aplicar un filtro cálido con grano y guardar una copia JPEG sin añadir marcos. El original permanece intacto.
+
+## Abrir en Xcode
+
+1. Abre `VintageCam.xcodeproj` en Xcode 26 o posterior.
+2. En el target VintageCam, abre Signing & Capabilities y selecciona tu Team.
+3. Conecta el iPhone, desbloquéalo y acepta Confiar si aparece.
+4. Selecciona el iPhone como destino y pulsa Run. Puede ser necesario activar el modo de desarrollador en el iPhone.
+
+Requiere iOS 17 o posterior. El identificador de paquete es `com.gerardoflores.vintagecam`. Cámbialo si tu equipo de firma lo necesita.
+
+## Uso
+
+Selecciona una foto, ajusta la intensidad y pulsa Guardar copia en Fotos. La app solicita permiso para añadir fotos cuando guardas por primera vez. La opción Ver original permite comparar.
+
+El filtro se ejecuta en el dispositivo. Convierte la imagen a JPEG sRGB de 8 bits, sin conservar metadatos ni componentes Live Photo/HDR. No elimina marcos que ya estén presentes en la imagen de entrada.
+
+## Compilar por terminal
+
+```bash
+xcodebuild -project VintageCam.xcodeproj -scheme VintageCam -sdk iphoneos CODE_SIGNING_ALLOWED=NO build
+```
+
+Esta compilación sin firma sirve para verificar el código. Para instalar en un iPhone, configura la firma automática en Xcode y usa Run.
