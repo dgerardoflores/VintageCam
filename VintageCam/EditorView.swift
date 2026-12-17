@@ -8,6 +8,9 @@ struct EditorView: View {
     @State private var original: Data?
     @State private var preview: UIImage?
     @State private var strength = 1.0
+    @State private var style: PhotoStyle = .originalVintage
+    @State private var thumbnails: [PhotoStyle: UIImage] = [:]
+    @State private var photoID = UUID()
     @State private var showingOriginal = false
     @State private var busy = false
     @State private var message: String?
@@ -40,6 +43,45 @@ struct EditorView: View {
                     .buttonStyle(.borderedProminent)
                     .disabled(busy)
                     if original != nil {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("Estilos").font(.headline)
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(alignment: .top, spacing: 12) {
+                                    ForEach(PhotoStyle.allCases) { item in
+                                        Button {
+                                            showingOriginal = false
+                                            style = item
+                                        } label: {
+                                            VStack(alignment: .leading, spacing: 6) {
+                                                ZStack {
+                                                    Color(red: Double((item.swatch >> 16) & 255) / 255,
+                                                          green: Double((item.swatch >> 8) & 255) / 255,
+                                                          blue: Double(item.swatch & 255) / 255)
+                                                    if let thumb = thumbnails[item] {
+                                                        Image(uiImage: thumb).resizable().scaledToFill()
+                                                    }
+                                                }
+                                                .frame(width: 86, height: 76)
+                                                .clipShape(RoundedRectangle(cornerRadius: 12))
+                                                .overlay {
+                                                    RoundedRectangle(cornerRadius: 12)
+                                                        .stroke(style == item ? Color.accentColor : .clear, lineWidth: 3)
+                                                }
+                                                Text(item.name)
+                                                    .font(.caption.weight(style == item ? .bold : .regular))
+                                                    .foregroundStyle(style == item ? Color.accentColor : .primary)
+                                                    .lineLimit(2)
+                                                    .frame(width: 86, alignment: .leading)
+                                            }
+                                        }
+                                        .buttonStyle(.plain)
+                                        .accessibilityAddTraits(style == item ? .isSelected : [])
+                                    }
+                                }
+                                .padding(.vertical, 3)
+                            }
+                            Text(style.description).font(.caption).foregroundStyle(.secondary)
+                        }
                         Toggle("Ver original", isOn: $showingOriginal)
                         HStack {
                             Text("Intensidad")
@@ -67,6 +109,7 @@ struct EditorView: View {
                 guard let item else { return }
                 load(item)
             }
+            .onChange(of: style) { _, _ in updatePreview() }
             .alert("Vintage Cam", isPresented: $showMessage) {
                 Button("OK", role: .cancel) {}
             } message: { Text(message ?? "") }
@@ -87,6 +130,9 @@ struct EditorView: View {
                 guard let data = try await item.loadTransferable(type: Data.self) else { throw PhotoFilter.Failure.decode }
                 guard revision == id else { return }
                 original = data
+                photoID = UUID()
+                thumbnails = [:]
+                makeThumbnails(data, id: photoID)
                 preview = nil
                 showingOriginal = false
                 busy = false
@@ -99,16 +145,34 @@ struct EditorView: View {
         }
     }
 
+    @MainActor private func makeThumbnails(_ original: Data, id: UUID) {
+        Task {
+            let results = await Task.detached(priority: .utility) {
+                var result: [PhotoStyle: Data] = [:]
+                for item in PhotoStyle.allCases {
+                    if let data = try? PhotoFilter.render(original, strength: 1, preview: true,
+                                                          style: item, maxPixelSize: 180) {
+                        result[item] = data
+                    }
+                }
+                return result
+            }.value
+            guard photoID == id else { return }
+            thumbnails = results.compactMapValues { UIImage(data: $0) }
+        }
+    }
+
     @MainActor private func updatePreview() {
         guard let original else { return }
         let id = UUID()
         revision = id
         let amount = strength
+        let selectedStyle = style
         busy = true
         Task {
             do {
                 let data = try await Task.detached(priority: .userInitiated) {
-                    try PhotoFilter.render(original, strength: amount, preview: true)
+                    try PhotoFilter.render(original, strength: amount, preview: true, style: selectedStyle)
                 }.value
                 guard revision == id else { return }
                 preview = UIImage(data: data)
@@ -124,6 +188,7 @@ struct EditorView: View {
     @MainActor private func save() {
         guard let original else { return }
         let amount = strength
+        let selectedStyle = style
         busy = true
         Task {
             defer { busy = false }
@@ -134,7 +199,7 @@ struct EditorView: View {
             }
             do {
                 let jpeg = try await Task.detached(priority: .userInitiated) {
-                    try PhotoFilter.render(original, strength: amount, preview: false)
+                    try PhotoFilter.render(original, strength: amount, preview: false, style: selectedStyle)
                 }.value
                 try await PHPhotoLibrary.shared().performChanges {
                     let request = PHAssetCreationRequest.forAsset()
