@@ -4,3 +4,18 @@ DerivedData/
 build/
 xcuserdata/
 *.xcuserstate
+
+# Local signing and credentials
+*.p12
+*.p8
+*.mobileprovision
+*.cer
+.env
+.env.*
+!.env.example
+
+# Python tooling and local calibration data
+__pycache__/
+*.py[cod]
+.venv/
+tools/local/
