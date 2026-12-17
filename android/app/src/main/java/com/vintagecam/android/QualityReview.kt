@@ -1,5 +1,7 @@
 package com.vintagecam.android
 
+import androidx.core.graphics.scale
+
 import android.graphics.Bitmap
 import kotlin.math.abs
 import kotlin.math.max
@@ -33,7 +35,7 @@ object QualityReview {
     }
     private fun sample(bitmap: Bitmap): Metrics {
         val w = min(96, bitmap.width); val h = min(96, bitmap.height)
-        val small = Bitmap.createScaledBitmap(bitmap, w, h, true)
+        val small = bitmap.scale(w, h, filter = true)
         val pixels = IntArray(w*h)
         small.getPixels(pixels, 0, w, 0, 0, w, h)
         if (small !== bitmap) small.recycle()

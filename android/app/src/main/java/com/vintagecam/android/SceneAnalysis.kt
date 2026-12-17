@@ -1,5 +1,7 @@
 package com.vintagecam.android
 
+import androidx.core.graphics.scale
+
 import android.graphics.Bitmap
 import android.graphics.PointF
 import android.media.FaceDetector
@@ -42,7 +44,7 @@ object SceneAnalysis {
         val scale = min(1f, 320f / max(bitmap.width, bitmap.height))
         val width = max(2, (bitmap.width * scale).toInt() / 2 * 2)
         val height = max(2, (bitmap.height * scale).toInt())
-        val resized = Bitmap.createScaledBitmap(bitmap, width, height, true)
+        val resized = bitmap.scale(width, height, filter = true)
         val rgb = resized.copy(Bitmap.Config.RGB_565, false)
         if (resized !== bitmap) resized.recycle()
         if (rgb == null) emptyList() else try {

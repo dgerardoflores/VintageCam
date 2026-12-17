@@ -240,6 +240,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 mutable.update { it.copy(presets = updated, message = if (preset.unsupported)
                     "Preset importado parcialmente. Algunos ajustes no son compatibles." else "Preset importado.") }
                 edit { it.copy(style = FilmCatalog.styles.first { s -> s.id == "unfiltered" }, preset = preset) }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 mutable.update { it.copy(message = e.message ?: "No se pudo importar el preset.") }
             }

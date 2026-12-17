@@ -16,7 +16,11 @@ import kotlin.math.roundToInt
 class FilmRenderer(context: Context) {
     private val assets = context.applicationContext.assets
     private val cubes = mutableMapOf<String, ColorLut>()
-    @Synchronized private fun importedCube(preset: ImportedPreset): ColorLut = cubes.getOrPut("import:" + preset.id) { preset.makeLut() }
+    private val importedCubes = object : LinkedHashMap<ImportedPreset, ColorLut>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<ImportedPreset, ColorLut>?) = size > 8
+    }
+    @Synchronized private fun importedCube(preset: ImportedPreset): ColorLut =
+        importedCubes.getOrPut(preset) { preset.makeLut() }
     private val adaptiveCubes = object : LinkedHashMap<String, ColorLut>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ColorLut>?) = size > 24
     }
