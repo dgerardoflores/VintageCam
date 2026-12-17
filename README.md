@@ -56,3 +56,9 @@ Las fotos privadas de calibración no forman parte del repositorio. La tabla es 
 ## Versión 5.0
 
 La interfaz organiza la edición alrededor de una vista previa amplia. Los controles se agrupan en Filtros, Ajustes y Salida. La barra superior permite cambiar la foto y guardar una copia desde cualquier panel. La comparación se activa sobre la foto y admite arrastrar el divisor. Los favoritos y estilos guardados se gestionan desde el panel de filtros.
+
+## Versión 6.0
+
+Vintage original incorpora adaptación local a la iluminación, el color y la detección de rostros. La opción «Adaptar a la foto» permite desactivarla. La vista previa y la exportación usan el mismo perfil.
+
+Consulta [ANALISIS_ADAPTATIVO.md](ANALISIS_ADAPTATIVO.md) para ver las pruebas con las copias AirDrop y sus limitaciones.

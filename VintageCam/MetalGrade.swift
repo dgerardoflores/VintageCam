@@ -50,12 +50,23 @@ enum MetalGrade {
         ]).cropped(to: extent)
     }
 
-    static func apply(_ input: CIImage, style: PhotoStyle, intensity: Double, grain: Double) -> CIImage {
+    static func apply(_ input: CIImage, style: PhotoStyle, intensity: Double, grain: Double, adaptive: AdaptiveProfile = .fixed) -> CIImage {
         let amount = min(1, max(0, intensity))
         guard style != .unfiltered, amount > 0 else { return input }
         let extent = input.extent
         if style == .originalVintage {
-            let graded = addingGrain(calibratedVintage(input), amount: 0.012 * max(0, min(2, grain)))
+            var graded = calibratedVintage(input)
+            if adaptive.strength < 1 {
+                graded = input.applyingFilter("CIDissolveTransition", parameters: [
+                    kCIInputTargetImageKey: graded, kCIInputTimeKey: adaptive.strength
+                ]).cropped(to: extent)
+            }
+            if adaptive.exposure != 0 {
+                graded = graded.applyingFilter("CIExposureAdjust", parameters: [
+                    kCIInputEVKey: adaptive.exposure
+                ]).cropped(to: extent)
+            }
+            graded = addingGrain(graded, amount: 0.012 * max(0, min(2, grain)) * adaptive.grainScale)
             if amount == 1 { return graded }
             return input.applyingFilter("CIDissolveTransition", parameters: [
                 kCIInputTargetImageKey: graded, kCIInputTimeKey: amount

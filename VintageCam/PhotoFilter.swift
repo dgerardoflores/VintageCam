@@ -76,9 +76,15 @@ enum PhotoFilter {
 
     static func info(_ data: Data) throws -> PhotoInfo { try open(data).info }
 
-    private static func grade(_ image: CIImage, recipe: EditRecipe) -> CIImage {
+    static func analyze(_ data: Data) throws -> AdaptiveProfile {
+        AdaptiveLook.analyze(try open(data).image)
+    }
+
+    private static func grade(_ image: CIImage, recipe: EditRecipe, profile: AdaptiveProfile?) -> CIImage {
+        let adaptation = profile ?? (recipe.style == .originalVintage && recipe.intensity > 0
+            ? AdaptiveLook.analyze(image) : .fixed)
         let style = MetalGrade.apply(image, style: recipe.style, intensity: recipe.intensity,
-                                     grain: recipe.settings.grain)
+                                     grain: recipe.settings.grain, adaptive: adaptation)
         return ImageEffects.apply(style, settings: recipe.settings)
     }
 
@@ -97,13 +103,15 @@ enum PhotoFilter {
     }
 
     // Vista previa reducida, sin comprimir ni reservar un bitmap de tamaño completo.
-    static func preview(_ data: Data, recipe: EditRecipe, maxPixelSize: Int = 1500) throws -> CGImage {
+    static func preview(_ data: Data, recipe: EditRecipe, maxPixelSize: Int = 1500, profile: AdaptiveProfile? = nil) throws -> CGImage {
         try autoreleasepool {
             let source = try open(data)
             let size = max(source.info.width, source.info.height)
             let scale = min(1, CGFloat(maxPixelSize) / CGFloat(max(1, size)))
             let small = source.image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-            let image = grade(small, recipe: recipe)
+            let adaptation = profile ?? (recipe.style == .originalVintage && recipe.intensity > 0
+                ? AdaptiveLook.analyze(source.image) : .fixed)
+            let image = grade(small, recipe: recipe, profile: adaptation)
             let headroom = source.info.hdr ? source.headroom * Float(pow(2, recipe.settings.exposure)) : 1
             let sdr = toSDR(image, headroom: headroom)
             guard let result = MetalGrade.context.createCGImage(sdr, from: sdr.extent.integral,
@@ -139,7 +147,7 @@ enum PhotoFilter {
         return output
     }
 
-    static func export(_ data: Data, recipe: EditRecipe, options: ExportOptions) throws -> ExportedPhoto {
+    static func export(_ data: Data, recipe: EditRecipe, options: ExportOptions, profile: AdaptiveProfile? = nil) throws -> ExportedPhoto {
         try autoreleasepool {
             let source = try open(data)
             let hdr = source.info.hdr && options.preserveHDR && options.format == .heif
@@ -158,7 +166,7 @@ enum PhotoFilter {
                     try data.write(to: url, options: .atomic)
                     return ExportedPhoto(url: url, format: options.format, hdr: source.info.hdr)
                 }
-                var image = grade(source.image, recipe: recipe)
+                var image = grade(source.image, recipe: recipe, profile: profile)
                 let headroom = source.info.hdr ? source.headroom * Float(pow(2, recipe.settings.exposure)) : 1
                 if !hdr { image = toSDR(image, headroom: headroom) }
                 image = image.settingProperties(metadata(source.properties, options: options))
