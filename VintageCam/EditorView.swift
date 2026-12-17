@@ -63,6 +63,17 @@ struct EditorView: View {
                                                 }
                                                 .frame(width: 86, height: 76)
                                                 .clipShape(RoundedRectangle(cornerRadius: 12))
+                                                .overlay(alignment: .topTrailing) {
+                                                    if item == .originalVintage {
+                                                        Image(systemName: "heart.fill")
+                                                            .font(.caption.weight(.bold))
+                                                            .foregroundStyle(.white)
+                                                            .padding(5)
+                                                            .background(.pink, in: Circle())
+                                                            .padding(5)
+                                                            .accessibilityHidden(true)
+                                                    }
+                                                }
                                                 .overlay {
                                                     RoundedRectangle(cornerRadius: 12)
                                                         .stroke(style == item ? Color.accentColor : .clear, lineWidth: 3)
@@ -72,9 +83,15 @@ struct EditorView: View {
                                                     .foregroundStyle(style == item ? Color.accentColor : .primary)
                                                     .lineLimit(2)
                                                     .frame(width: 86, alignment: .leading)
+                                                if item == .originalVintage {
+                                                    Text("Favorito")
+                                                        .font(.caption2.weight(.semibold))
+                                                        .foregroundStyle(.secondary)
+                                                }
                                             }
                                         }
                                         .buttonStyle(.plain)
+                                        .accessibilityLabel(item == .originalVintage ? "Vintage original, favorito" : item.name)
                                         .accessibilityAddTraits(style == item ? .isSelected : [])
                                     }
                                 }
