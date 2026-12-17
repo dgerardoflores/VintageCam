@@ -16,7 +16,7 @@ enum PhotoFilter {
     }
 
     // Orientación EXIF y resolución original. JPEG sRGB de 8 bits.
-    static func render(_ data: Data, strength: Double, preview: Bool, style: PhotoStyle = .originalVintage, maxPixelSize: Int? = nil) throws -> Data {
+    static func render(_ data: Data, strength: Double, preview: Bool, style: PhotoStyle = .originalVintage, maxPixelSize: Int? = nil, settings: EditSettings = EditSettings()) throws -> Data {
         try autoreleasepool {
             guard let source = CGImageSourceCreateWithData(data as CFData, nil),
                   let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
@@ -40,8 +40,13 @@ enum PhotoFilter {
             ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
             let pixels = data.bindMemory(to: UInt8.self, capacity: w * h * 4)
             let amount = Float(max(0, min(1, strength)))
+            let accelerated = MetalGrade.apply(pixels, width: w, height: h, style: style,
+                                                intensity: amount, grain: Float(settings.grain))
+            if !accelerated {
+                // Un fallo a mitad de un bloque puede haber modificado píxeles.
+                ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
             if style != .originalVintage {
-                grade(pixels, width: w, height: h, amount: amount, recipe: style.recipe)
+                grade(pixels, width: w, height: h, amount: amount, recipe: style.recipe, grainScale: Float(settings.grain))
             } else {
             var seed: UInt32 = 123456789
             for y in 0..<h {
@@ -54,7 +59,7 @@ enum PhotoFilter {
                     seed ^= seed << 13
                     seed ^= seed >> 17
                     seed ^= seed << 5
-                    let grain = (Float(seed & 65535) / 65535 - 0.5) * 0.040
+                    let grain = (Float(seed & 65535) / 65535 - 0.5) * 0.040 * Float(settings.grain)
                     let dx = (Float(x) / Float(w) - 0.5) * 2
                     let edge = max(0, (dx*dx + dy*dy - 0.55) / 1.45)
                     let vignette = 1 - 0.06 * edge * edge
@@ -70,7 +75,9 @@ enum PhotoFilter {
                 }
             }
             }
-            guard let result = ctx.makeImage() else { throw Failure.render }
+            }
+            guard let base = ctx.makeImage() else { throw Failure.render }
+            let result = try ImageEffects.apply(base, settings: settings, space: space)
             let output = NSMutableData()
             guard let writer = CGImageDestinationCreateWithData(output, UTType.jpeg.identifier as CFString, 1, nil) else {
                 throw Failure.encode
@@ -82,7 +89,7 @@ enum PhotoFilter {
     }
 
     private static func grade(_ pixels: UnsafeMutablePointer<UInt8>, width: Int, height: Int,
-                              amount: Float, recipe p: PhotoStyle.Recipe) {
+                              amount: Float, recipe p: PhotoStyle.Recipe, grainScale: Float) {
         var seed: UInt32 = 987654321
         for y in 0..<height {
             let dy = (Float(y) / Float(height) - 0.5) * 2
@@ -98,7 +105,7 @@ enum PhotoFilter {
                 seed ^= seed << 13
                 seed ^= seed >> 17
                 seed ^= seed << 5
-                let noise = (Float(seed & 65535) / 65535 - 0.5) * p.grain
+                let noise = (Float(seed & 65535) / 65535 - 0.5) * p.grain * grainScale
                 let warm = p.warmth * (0.55 + 0.45*l)
                 func channel(_ c: Float, _ cast: Float) -> UInt8 {
                     let sat = l + (c-l)*p.saturation
@@ -115,7 +122,7 @@ enum PhotoFilter {
 
 }
 
-enum PhotoStyle: String, CaseIterable, Identifiable, Sendable {
+enum PhotoStyle: String, CaseIterable, Identifiable, Codable, Sendable {
     case originalVintage, softPortrait, goldenHour, pastelGarden, cocoa, roseFilm
     case cinemaTeal, nightCity, compactFlash, airyCream, faded2000, silverMono, noir
 
