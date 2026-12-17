@@ -63,3 +63,12 @@ La herramienta compara el error de color en la pareja reservada y evita sobrescr
 ## Límites
 
 Los estilos son interpretaciones digitales. La fidelidad depende de la iluminación y del archivo de entrada. JPEG se exporta en SDR. La edición produce una foto fija y no conserva componentes Live Photo, profundidad ni notas privadas de cámara. Los efectos y la revisión automática tienen límites y conviene revisar el resultado antes de compartirlo.
+
+## Android
+
+La primera versión nativa está en [android/](android/README.md). Incluye edición de fotos, estilos, captura CameraX y una importación parcial de presets Lightroom.
+
+```bash
+cd android
+./gradlew :app:assembleDebug :app:testDebugUnitTest
+```
