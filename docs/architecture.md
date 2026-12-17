@@ -19,3 +19,11 @@ La siguiente separación propuesta es extraer la coordinación de carga, cancela
 ## Verificación
 
 Compilar el esquema VintageCam en Xcode y ejecutar `python3 tools/test_zoom_quality.py`, `python3 tools/test_composition.py`, `python3 tools/test_sharpness.py` y `python3 tools/test_capture_assistance.py` en macOS.
+
+## Motor de filtros
+
+En iOS, `VintageCam/Filters/` agrupa perfiles y sus identificadores en **Profiles**, controles y LUT adaptativas en **Color**, análisis de escena en **Analysis**, grano y halación en **Optics**, importación y renderizado Lightroom en **Presets**, y composición final en **Rendering**. La LUT de referencia se incluye desde **Resources**.
+
+En Android, el paquete `com.vintagecam.android.filters` separa **profiles**, **color**, **analysis**, **presets** y **rendering**. El renderizador coordina la salida, `FilmLutStore` administra las tablas y sus cachés, y `FilmOptics` calcula textura y halación. La interfaz y la persistencia quedan fuera del motor.
+
+Las herramientas de generación Android leen las definiciones Swift de **Profiles** y la referencia de **Resources**. Los identificadores guardados de los estilos se mantienen estables.

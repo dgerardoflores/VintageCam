@@ -1,5 +1,8 @@
 package com.vintagecam.android
 
+import com.vintagecam.android.filters.profiles.FilmCatalog
+import com.vintagecam.android.filters.profiles.FilmStyle
+
 import android.net.Uri
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.horizontalScroll

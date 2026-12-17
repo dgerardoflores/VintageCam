@@ -1,5 +1,8 @@
 package com.vintagecam.android
 
+import com.vintagecam.android.filters.analysis.QualityReview
+import com.vintagecam.android.filters.color.ColorLut
+
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import org.junit.Assert.*

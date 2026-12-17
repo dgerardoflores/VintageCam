@@ -1,5 +1,9 @@
 package com.vintagecam.android
 
+import com.vintagecam.android.filters.color.ColorMatch
+import com.vintagecam.android.filters.color.ColorTools
+import com.vintagecam.android.filters.color.ColorToolsProcessor
+
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test

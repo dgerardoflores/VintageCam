@@ -1,5 +1,9 @@
 package com.vintagecam.android
 
+import com.vintagecam.android.filters.color.ColorLut
+import com.vintagecam.android.filters.color.Srgb
+import com.vintagecam.android.filters.profiles.FilmCatalog
+
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.File

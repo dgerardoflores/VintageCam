@@ -34,7 +34,7 @@ def sample(cube, rgb):
 
 
 def check(root):
-    reference = read_cube(root / "VintageCam/VintageReference.lut", 4, "f")
+    reference = read_cube(root / "VintageCam/Filters/Resources/VintageReference.lut", 4, "f")
     assets = root / "android/app/src/main/assets/luts"
     for path in sorted(assets.glob("*.rgb16")):
         read_cube(path, 3, "H")

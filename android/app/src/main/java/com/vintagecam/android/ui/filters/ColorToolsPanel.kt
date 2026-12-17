@@ -1,4 +1,8 @@
-package com.vintagecam.android
+package com.vintagecam.android.ui.filters
+
+import com.vintagecam.android.filters.color.ColorTools
+import com.vintagecam.android.filters.color.HueBand
+
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.geometry.Offset

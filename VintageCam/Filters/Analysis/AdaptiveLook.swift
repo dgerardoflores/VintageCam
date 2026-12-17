@@ -3,44 +3,8 @@ import CoreVideo
 import Vision
 
 // El buffer se conserva como resultado de Vision y se usa únicamente para lectura.
-struct SubjectMask: @unchecked Sendable {
-    let buffer: CVPixelBuffer
-    var crop = CropSettings()
-
-    func image(in extent: CGRect) -> CIImage? {
-        let mask = CIImage(cvPixelBuffer: buffer, options: [.colorSpace: NSNull()])
-        let bounds = mask.extent
-        guard bounds.width > 0, bounds.height > 0 else { return nil }
-        let normalized = mask.transformed(by: CGAffineTransform(translationX: -bounds.minX, y: -bounds.minY))
-        let framed = crop.apply(to: normalized)
-        return framed.transformed(by: CGAffineTransform(scaleX: extent.width / framed.extent.width,
-                                                        y: extent.height / framed.extent.height))
-            .transformed(by: CGAffineTransform(translationX: extent.minX, y: extent.minY))
-            .cropped(to: extent)
-    }
-}
-
-struct AdaptiveProfile: Sendable {
-    enum Scene: String, Sendable {
-        case portrait = "Retrato", lowLight = "Luz baja", bright = "Luz intensa"
-        case greenery = "Vegetación", food = "Comida", landscape = "Paisaje"
-        case general = "General", fixed = "Fijo"
-    }
-    let scene: Scene
-    let exposure: Double
-    let grainScale: Double
-    var mask: SubjectMask? = nil
-    var subjectExposure: Double = 0
-    var backgroundExposure: Double = 0
-    var warmthCorrection: Double = 0
-    var medianLuma: Double = 0.5
-    var meanWarmth: Double = 0
-
-    static let fixed = Self(scene: .fixed, exposure: 0, grainScale: 1)
-}
-
 enum AdaptiveLook {
-    private static func ramp(_ x: Double, _ low: Double, _ high: Double) -> Double {
+    static func ramp(_ x: Double, _ low: Double, _ high: Double) -> Double {
         let t = min(1, max(0, (x - low) / (high - low)))
         return t * t * (3 - 2 * t)
     }
@@ -206,81 +170,4 @@ enum AdaptiveLook {
         return profile
     }
 
-    // Protege tonos de piel dentro de la máscara de persona.
-    private static let skinCube: Data = {
-        let n = 33
-        func encode(_ x: Double) -> Double {
-            x <= 0.0031308 ? 12.92*x : 1.055*pow(x, 1/2.4)-0.055
-        }
-        var values = [Float]()
-        values.reserveCapacity(n*n*n*4)
-        for b in 0..<n {
-            for g in 0..<n {
-                for r in 0..<n {
-                    let red = encode(Double(r)/32), green = encode(Double(g)/32), blue = encode(Double(b)/32)
-                    let hi = max(red, max(green, blue)), lo = min(red, min(green, blue))
-                    let c = hi-lo
-                    let hue = c > 0.0001 ? 60*((green-blue)/c) : 0
-                    let angle = hue < 0 ? hue+360 : hue
-                    let hueMask = ramp(angle, 3, 15) * (1-ramp(angle, 48, 68))
-                    let weight = hueMask * ramp(red-green, -0.035, 0.035) * ramp(green-blue, -0.02, 0.04)
-                        * ramp(c, 0.025, 0.13) * (1-ramp(hi, 0.94, 1))
-                    let v = Float(weight)
-                    values.append(v); values.append(v); values.append(v); values.append(1)
-                }
-            }
-        }
-        return values.withUnsafeBytes { Data($0) }
-    }()
-
-    static func protectSkin(_ image: CIImage, original: CIImage, profile: AdaptiveProfile, strength: Double) -> CIImage {
-        guard profile.scene == .portrait, let person = profile.mask?.image(in: image.extent),
-              let space = CGColorSpace(name: CGColorSpace.linearSRGB) else { return image }
-        let skin = original.applyingFilter("CIColorCubeWithColorSpace", parameters: [
-            "inputCubeDimension": 33, "inputCubeData": skinCube, "inputColorSpace": space
-        ])
-        let mask = skin.applyingFilter("CIMultiplyCompositing", parameters: [
-            kCIInputBackgroundImageKey: person
-        ]).applyingFilter("CIColorMatrix", parameters: [
-            "inputRVector": CIVector(x: strength, y: 0, z: 0, w: 0),
-            "inputGVector": CIVector(x: 0, y: strength, z: 0, w: 0),
-            "inputBVector": CIVector(x: 0, y: 0, z: strength, w: 0)
-        ])
-        return original.applyingFilter("CIBlendWithMask", parameters: [
-            kCIInputBackgroundImageKey: image, kCIInputMaskImageKey: mask
-        ]).cropped(to: image.extent)
-    }
-
-    static func applyScene(_ image: CIImage, profile: AdaptiveProfile, preserveColor: Bool = false) -> CIImage {
-        guard profile.scene != .fixed else { return image }
-        let extent = image.extent
-        var adjusted = image
-        let saturation: Double
-        switch profile.scene {
-        case .food: saturation = 1.02
-        case .landscape: saturation = 1.015
-        case .greenery: saturation = 0.99
-        case .portrait: saturation = 0.995
-        default: saturation = 1
-        }
-        if !preserveColor && saturation != 1 {
-            adjusted = adjusted.applyingFilter("CIColorControls", parameters: [
-                kCIInputSaturationKey: saturation
-            ]).cropped(to: extent)
-        }
-        let warmth = CGFloat(profile.warmthCorrection)
-        if !preserveColor && warmth > 0 {
-            adjusted = adjusted.applyingFilter("CIColorMatrix", parameters: [
-                "inputRVector": CIVector(x: 1 - warmth, y: 0, z: 0, w: 0),
-                "inputBVector": CIVector(x: 0, y: 0, z: 1 + warmth, w: 0)
-            ]).cropped(to: extent)
-        }
-        guard let mask = profile.mask?.image(in: extent),
-              profile.subjectExposure != 0 || profile.backgroundExposure != 0 else { return adjusted }
-        let subject = adjusted.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: profile.subjectExposure])
-        let background = adjusted.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: profile.backgroundExposure])
-        return subject.applyingFilter("CIBlendWithMask", parameters: [
-            kCIInputBackgroundImageKey: background, kCIInputMaskImageKey: mask
-        ]).cropped(to: image.extent)
-    }
 }

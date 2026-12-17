@@ -7,8 +7,8 @@ root = Path(__file__).resolve().parents[1]
 manifest = json.loads((root / "references/flagship_profiles.json").read_text())
 profiles = manifest["profiles"]
 assert len(profiles) == 5 and len({p["id"] for p in profiles}) == 5
-swift = (root / "VintageCam/PhotoFilter.swift").read_text()
-kotlin = (root / "android/app/src/main/java/com/vintagecam/android/FilmCatalog.kt").read_text()
+swift = (root / "VintageCam/Filters/Profiles/PhotoStyle.swift").read_text()
+kotlin = (root / "android/app/src/main/java/com/vintagecam/android/filters/profiles/FilmCatalog.kt").read_text()
 for profile in profiles:
     key = profile["id"]
     assert re.search(r"\b" + re.escape(key) + r"\b", swift), f"Missing Swift style {key}"

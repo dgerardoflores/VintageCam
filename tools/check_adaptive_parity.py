@@ -16,7 +16,7 @@ def expected():
 
 
 def main():
-    source = (ROOT / "VintageCam/FilmEmulsion.swift").read_text()
+    source = (ROOT / "VintageCam/Filters/Color/AdaptiveCube.swift").read_text()
     cube = source[source.index("enum AdaptiveCube {"):source.index("    static func apply(", source.index("enum AdaptiveCube {"))] + "}\n"
     harness = """
 import Foundation

@@ -1,4 +1,6 @@
-package com.vintagecam.android
+package com.vintagecam.android.filters.presets
+
+import com.vintagecam.android.filters.color.ColorLut
 
 import android.content.Context
 import android.net.Uri

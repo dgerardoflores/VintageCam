@@ -9,9 +9,9 @@ root = Path(os.environ.get("VINTAGECAM_ROOT", Path(__file__).resolve().parent.pa
 ios = root / "VintageCam"
 out = root / "android/app/src/main/assets/luts"
 out.mkdir(parents=True, exist_ok=True)
-photo = (ios / "PhotoFilter.swift").read_text()
+photo = (ios / "Filters/Profiles/PhotoStyle.swift").read_text()
 style = photo[photo.index("enum PhotoStyle:"):].replace("Identifiable, Codable, Sendable", "Identifiable, Codable, Sendable")
-film = (ios / "FilmEmulsion.swift").read_text().replace("import CoreImage", "import Foundation")
+film = (ios / "Filters/Profiles/FilmEmulsion.swift").read_text().replace("import CoreImage", "import Foundation")
 film = film[:film.index("    static func apply(")] + """
     static func export(_ style: PhotoStyle) -> Data? {
         guard let s = stock(style) else { return nil }
@@ -27,8 +27,8 @@ film = film[:film.index("    static func apply(")] + """
     }
 }
 """
-metal = (ios / "MetalGrade.swift").read_text()
-polaroid = metal[metal.index("private enum Polaroid600Look"):]
+metal = (ios / "Filters/Profiles/Polaroid600Look.swift").read_text()
+polaroid = metal[metal.index("enum Polaroid600Look"):]
 polaroid = polaroid[:polaroid.index("    static func apply(")].replace("private enum", "enum")
 polaroid += "    static func export() -> Data { cube }\n}\n"
 main = """
@@ -57,7 +57,7 @@ for file in out.glob("*.f32"):
         struct.pack("<H", round(max(0, min(1, value))*65535))
         for i, value in enumerate(values) if i % 4 != 3))
     file.unlink()
-reference = (ios / "VintageReference.lut").read_bytes()
+reference = (ios / "Filters/Resources/VintageReference.lut").read_bytes()
 values = struct.unpack("<" + "f" * (len(reference)//4), reference)
 (out / "originalVintage.rgb16").write_bytes(b"".join(
     struct.pack("<H", round(max(0, min(1, value))*65535))

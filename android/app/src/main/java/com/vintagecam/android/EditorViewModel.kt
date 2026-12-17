@@ -1,5 +1,15 @@
 package com.vintagecam.android
 
+import com.vintagecam.android.filters.analysis.QualityReview
+import com.vintagecam.android.filters.analysis.SceneAnalysis
+import com.vintagecam.android.filters.analysis.SceneProfile
+import com.vintagecam.android.filters.color.ColorMatch
+import com.vintagecam.android.filters.color.ColorTools
+import com.vintagecam.android.filters.presets.ImportedPreset
+import com.vintagecam.android.filters.profiles.FilmCatalog
+import com.vintagecam.android.filters.profiles.FilmStyle
+import com.vintagecam.android.filters.rendering.FilmRenderer
+
 import androidx.core.graphics.scale
 
 import android.app.Application

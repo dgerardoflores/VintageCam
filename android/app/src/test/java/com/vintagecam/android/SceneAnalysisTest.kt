@@ -1,5 +1,8 @@
 package com.vintagecam.android
 
+import com.vintagecam.android.filters.analysis.SceneAnalysis
+import com.vintagecam.android.filters.analysis.SceneProfile
+
 import org.junit.Assert.*
 import org.junit.Test
 

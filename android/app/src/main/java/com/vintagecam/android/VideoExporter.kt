@@ -1,8 +1,12 @@
 package com.vintagecam.android
 
+import com.vintagecam.android.filters.rendering.VideoColorLut
+
+import com.vintagecam.android.filters.color.ColorLut
+import com.vintagecam.android.filters.profiles.FilmStyle
+
 import android.content.ContentValues
 import android.content.Context
-import android.graphics.Color
 import android.net.Uri
 import android.os.Environment
 import android.os.Handler
@@ -10,32 +14,17 @@ import android.os.Looper
 import android.provider.MediaStore
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.effect.SingleColorLut
 import androidx.media3.transformer.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /** Exports SDR video locally. Film LUTs are linear sRGB, matching Media3's SDR working space. */
 @UnstableApi
 object VideoExporter {
-    private fun lut(context: Context, style: FilmStyle): SingleColorLut {
-        val bytes = context.assets.open("luts/${style.id}.rgb16").use { it.readBytes() }
-        val data = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-        val n = ColorLut.SIZE
-        fun channel(r: Int, g: Int, b: Int, c: Int): Int =
-            ((data.get((r+n*g+n*n*b)*3+c).toInt() and 65535) / 65535f * 255 + 0.5f).toInt()
-        val cube = Array(n) { r -> Array(n) { g -> IntArray(n) { b ->
-            Color.rgb(channel(r,g,b,0), channel(r,g,b,1), channel(r,g,b,2))
-        } } }
-        return SingleColorLut.createFromCube(cube)
-    }
-
     suspend fun export(context: Context, input: Uri, style: FilmStyle): Uri {
         val output = File.createTempFile("vc_video_", ".mp4", context.cacheDir)
         try {
@@ -43,7 +32,7 @@ object VideoExporter {
             check(output.delete())
             withContext(Dispatchers.Main) {
                 suspendCancellableCoroutine<Unit> { continuation ->
-                    val effects = if (style.hasLut) Effects(emptyList(), listOf(lut(context, style))) else Effects.EMPTY
+                    val effects = if (style.hasLut) Effects(emptyList(), listOf(VideoColorLut.create(context, style))) else Effects.EMPTY
                     val item = EditedMediaItem.Builder(MediaItem.fromUri(input)).setEffects(effects).build()
                     val sequence = EditedMediaItemSequence.Builder(item).build()
                     val composition = Composition.Builder(sequence)

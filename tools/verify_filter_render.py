@@ -21,7 +21,7 @@ def render(source, output, style):
         for name in SOURCES:
             shutil.copyfile(ROOT / "VintageCam" / (name + ".swift"), folder / (name + ".swift"))
         shutil.copyfile(ROOT / "tools/render_filter_audit.swift", folder / "main.swift")
-        shutil.copyfile(ROOT / "VintageCam/VintageReference.lut", folder / "VintageReference.lut")
+        shutil.copyfile(ROOT / "VintageCam/Filters/Resources/VintageReference.lut", folder / "VintageReference.lut")
         binary = folder / "render"
         subprocess.run(["swiftc", "-O", "-module-cache-path", str(folder / "cache"),
                         *map(str, folder.glob("*.swift")), "-o", str(binary)], check=True)

@@ -1,4 +1,4 @@
-package com.vintagecam.android
+package com.vintagecam.android.filters.analysis
 
 import androidx.core.graphics.scale
 

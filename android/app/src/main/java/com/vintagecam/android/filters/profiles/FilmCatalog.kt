@@ -1,4 +1,4 @@
-package com.vintagecam.android
+package com.vintagecam.android.filters.profiles
 
 data class FilmStyle(val id: String, val name: String, val grain: Float, val halo: Float, val threshold: Float) {
     val hasLut get() = id != "unfiltered"

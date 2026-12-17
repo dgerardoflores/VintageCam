@@ -7,6 +7,15 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+        0000000000000000000000C3 /* AdaptiveEffects.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000C2 /* AdaptiveEffects.swift */; };
+        0000000000000000000000C1 /* AdaptiveProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000C0 /* AdaptiveProfile.swift */; };
+        0000000000000000000000B4 /* PresetXMLReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000B3 /* PresetXMLReader.swift */; };
+        0000000000000000000000B2 /* LightroomRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000B1 /* LightroomRenderer.swift */; };
+        0000000000000000000000AD /* AdaptiveCube.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000AC /* AdaptiveCube.swift */; };
+        0000000000000000000000AB /* ReferenceColor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000AA /* ReferenceColor.swift */; };
+        0000000000000000000000A8 /* Polaroid600Look.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000A7 /* Polaroid600Look.swift */; };
+        0000000000000000000000A6 /* PhotoStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000A5 /* PhotoStyle.swift */; };
+        0000000000000000000000A3 /* ColorToolsRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000A2 /* ColorToolsRenderer.swift */; };
         000000000000000000000095 /* PhotoProjects.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000094 /* PhotoProjects.swift */; };
         000000000000000000000093 /* ColorToolsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000092 /* ColorToolsView.swift */; };
         000000000000000000000091 /* ColorTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000090 /* ColorTools.swift */; };
@@ -42,6 +51,15 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+        0000000000000000000000C2 /* AdaptiveEffects.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdaptiveEffects.swift; sourceTree = "<group>"; };
+        0000000000000000000000C0 /* AdaptiveProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdaptiveProfile.swift; sourceTree = "<group>"; };
+        0000000000000000000000B3 /* PresetXMLReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PresetXMLReader.swift; sourceTree = "<group>"; };
+        0000000000000000000000B1 /* LightroomRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LightroomRenderer.swift; sourceTree = "<group>"; };
+        0000000000000000000000AC /* AdaptiveCube.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdaptiveCube.swift; sourceTree = "<group>"; };
+        0000000000000000000000AA /* ReferenceColor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReferenceColor.swift; sourceTree = "<group>"; };
+        0000000000000000000000A7 /* Polaroid600Look.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Polaroid600Look.swift; sourceTree = "<group>"; };
+        0000000000000000000000A5 /* PhotoStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoStyle.swift; sourceTree = "<group>"; };
+        0000000000000000000000A2 /* ColorToolsRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColorToolsRenderer.swift; sourceTree = "<group>"; };
         000000000000000000000094 /* PhotoProjects.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoProjects.swift; sourceTree = "<group>"; };
         000000000000000000000092 /* ColorToolsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColorToolsView.swift; sourceTree = "<group>"; };
         000000000000000000000090 /* ColorTools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColorTools.swift; sourceTree = "<group>"; };
@@ -99,9 +117,9 @@
 		000000000000000000000003 /* VintageCam */ = {
 			isa = PBXGroup;
 			children = (
+                0000000000000000000000A0 /* Filters */,
                 000000000000000000000094 /* PhotoProjects.swift */,
-                000000000000000000000092 /* ColorToolsView.swift */,
-                000000000000000000000090 /* ColorTools.swift */,
+
                 000000000000000000000070 /* Camera */,
                 000000000000000000000079 /* Utilities */,
                 00000000000000000000007C /* PhotoEditor */,
@@ -113,21 +131,17 @@
                 000000000000000000000052 /* CaptureSharpness.swift */,
                 000000000000000000000050 /* CompositionAssistant.swift */,
                 000000000000000000000000046 /* ObjectRemoval.swift */,
-                                000000000000000000000044 /* LightroomPreset.swift */,
-                000000000000000000000042 /* FilmOptics.swift */,
+
                 000000000000000000000040 /* LiveCameraView.swift */,
                 000000000000000000000038 /* VintageCrop.swift */,
-                000000000000000000000036 /* FilmEmulsion.swift */,
+
                 000000000000000000000034 /* QualityReview.swift */,
 				000000000000000000000010 /* VintageCamApp.swift */,
 				000000000000000000000012 /* EditorView.swift */,
-				000000000000000000000014 /* PhotoFilter.swift */,
-				000000000000000000000024 /* ImageEffects.swift */,
-				000000000000000000000022 /* MetalGrade.swift */,
-                000000000000000000000032 /* AdaptiveLook.swift */,
+
 				000000000000000000000020 /* EditModels.swift */,
 				000000000000000000000016 /* Assets.xcassets */,
-                000000000000000000000030 /* VintageReference.lut */,
+
 			);
 			path = VintageCam;
 			sourceTree = "<group>";
@@ -165,6 +179,96 @@
                 00000000000000000000007D /* PhotoEditorViewModel.swift */,
             );
             path = PhotoEditor;
+            sourceTree = "<group>";
+        };
+        0000000000000000000000A0 /* Filters */ = {
+            isa = PBXGroup;
+            children = (
+                0000000000000000000000D0 /* UI */,
+                0000000000000000000000A1 /* Rendering */,
+                0000000000000000000000A4 /* Profiles */,
+                0000000000000000000000A9 /* Color */,
+                0000000000000000000000AE /* Analysis */,
+                0000000000000000000000AF /* Optics */,
+                0000000000000000000000B0 /* Presets */,
+                0000000000000000000000B5 /* Resources */,
+            );
+            path = Filters;
+            sourceTree = "<group>";
+        };
+        0000000000000000000000A1 /* Rendering */ = {
+            isa = PBXGroup;
+            children = (
+                000000000000000000000014 /* PhotoFilter.swift */,
+                000000000000000000000022 /* MetalGrade.swift */,
+                000000000000000000000024 /* ImageEffects.swift */,
+                0000000000000000000000A2 /* ColorToolsRenderer.swift */,
+            );
+            path = Rendering;
+            sourceTree = "<group>";
+        };
+        0000000000000000000000A4 /* Profiles */ = {
+            isa = PBXGroup;
+            children = (
+                0000000000000000000000A5 /* PhotoStyle.swift */,
+                000000000000000000000036 /* FilmEmulsion.swift */,
+                0000000000000000000000A7 /* Polaroid600Look.swift */,
+            );
+            path = Profiles;
+            sourceTree = "<group>";
+        };
+        0000000000000000000000A9 /* Color */ = {
+            isa = PBXGroup;
+            children = (
+                000000000000000000000090 /* ColorTools.swift */,
+                0000000000000000000000AA /* ReferenceColor.swift */,
+                0000000000000000000000AC /* AdaptiveCube.swift */,
+            );
+            path = Color;
+            sourceTree = "<group>";
+        };
+        0000000000000000000000AE /* Analysis */ = {
+            isa = PBXGroup;
+            children = (
+                0000000000000000000000C2 /* AdaptiveEffects.swift */,
+                0000000000000000000000C0 /* AdaptiveProfile.swift */,
+                000000000000000000000032 /* AdaptiveLook.swift */,
+            );
+            path = Analysis;
+            sourceTree = "<group>";
+        };
+        0000000000000000000000AF /* Optics */ = {
+            isa = PBXGroup;
+            children = (
+                000000000000000000000042 /* FilmOptics.swift */,
+            );
+            path = Optics;
+            sourceTree = "<group>";
+        };
+        0000000000000000000000B0 /* Presets */ = {
+            isa = PBXGroup;
+            children = (
+                000000000000000000000044 /* LightroomPreset.swift */,
+                0000000000000000000000B1 /* LightroomRenderer.swift */,
+                0000000000000000000000B3 /* PresetXMLReader.swift */,
+            );
+            path = Presets;
+            sourceTree = "<group>";
+        };
+        0000000000000000000000B5 /* Resources */ = {
+            isa = PBXGroup;
+            children = (
+                000000000000000000000030 /* VintageReference.lut */,
+            );
+            path = Resources;
+            sourceTree = "<group>";
+        };
+        0000000000000000000000D0 /* UI */ = {
+            isa = PBXGroup;
+            children = (
+                000000000000000000000092 /* ColorToolsView.swift */,
+            );
+            path = UI;
             sourceTree = "<group>";
         };
 /* End PBXGroup section */
@@ -247,6 +351,15 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+                0000000000000000000000C3 /* AdaptiveEffects.swift in Sources */,
+                0000000000000000000000C1 /* AdaptiveProfile.swift in Sources */,
+                0000000000000000000000B4 /* PresetXMLReader.swift in Sources */,
+                0000000000000000000000B2 /* LightroomRenderer.swift in Sources */,
+                0000000000000000000000AD /* AdaptiveCube.swift in Sources */,
+                0000000000000000000000AB /* ReferenceColor.swift in Sources */,
+                0000000000000000000000A8 /* Polaroid600Look.swift in Sources */,
+                0000000000000000000000A6 /* PhotoStyle.swift in Sources */,
+                0000000000000000000000A3 /* ColorToolsRenderer.swift in Sources */,
                 000000000000000000000095 /* PhotoProjects.swift in Sources */,
                 000000000000000000000093 /* ColorToolsView.swift in Sources */,
                 000000000000000000000091 /* ColorTools.swift in Sources */,

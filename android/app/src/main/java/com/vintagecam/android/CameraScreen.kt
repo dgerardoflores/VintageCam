@@ -1,5 +1,7 @@
 package com.vintagecam.android
 
+import com.vintagecam.android.filters.rendering.FilmRenderer
+
 import android.net.Uri
 import android.util.Size
 import androidx.camera.core.resolutionselector.ResolutionSelector

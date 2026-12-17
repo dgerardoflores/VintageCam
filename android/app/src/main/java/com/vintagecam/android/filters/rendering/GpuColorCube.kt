@@ -1,4 +1,6 @@
-package com.vintagecam.android
+package com.vintagecam.android.filters.rendering
+
+import com.vintagecam.android.filters.color.ColorLut
 
 import android.graphics.Bitmap
 import android.opengl.EGL14

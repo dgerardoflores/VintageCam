@@ -29,12 +29,12 @@ Las exportaciones Android siguen siendo JPEG SDR. HEIF y HDR requieren una ruta 
 Instalar las dependencias Python de calibración (NumPy, SciPy, Pillow y OpenCV). Preparar pares autorizados con el formato de `tools/vintage_pairs.example.json`. Ejecutar:
 
 ```sh
-python3 tools/calibrate_vintage_multi.py pares.json candidato.lut --baseline VintageCam/VintageReference.lut
+python3 tools/calibrate_vintage_multi.py pares.json candidato.lut --baseline VintageCam/Filters/Resources/VintageReference.lut
 ```
 
 El script alinea mediante SIFT y homografía, rechaza coincidencias insuficientes, excluye bordes claros conectados al contorno y admite un recorte manual normalizado. Los bordes con textura pueden requerir recorte manual. Reserva el último par para validar ΔE76 y luego reajusta con todos los pares si supera la referencia. El archivo candidato no sustituye automáticamente la LUT de producción. Para una evaluación final independiente, reservar además escenas completas fuera de ese manifiesto. Una pareja aislada no identifica de forma única el filtro original.
 
-Para incorporar una LUT aprobada, revisar su formato y licencia, sustituir `VintageCam/VintageReference.lut` y regenerar las LUT Android con `python3 tools/export_android_luts.py`. Revisar visualmente los resultados antes de distribuir.
+Para incorporar una LUT aprobada, revisar su formato y licencia, sustituir `VintageCam/Filters/Resources/VintageReference.lut` y regenerar las LUT Android con `python3 tools/export_android_luts.py`. Revisar visualmente los resultados antes de distribuir.
 
 ## Pruebas
 
