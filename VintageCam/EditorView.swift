@@ -6,6 +6,12 @@ import UIKit
 struct EditorView: View {
     @AppStorage("favoriteStyles") private var favoriteStorage = "originalVintage"
     @AppStorage("savedLooks") private var lookStorage = "[]"
+    @AppStorage("exportFormat") private var exportFormat = ExportFormat.heif.rawValue
+    @AppStorage("preserveHDR") private var preserveHDR = true
+    @AppStorage("preserveMetadata") private var preserveMetadata = true
+    @AppStorage("preserveLocation") private var preserveLocation = false
+    @State private var info: PhotoInfo?
+    @State private var interacting = false
     @State private var selection: PhotosPickerItem?
     @State private var original: Data?
     @State private var originalPreview: UIImage?
@@ -34,7 +40,10 @@ struct EditorView: View {
         (try? JSONDecoder().decode([SavedLook].self, from: Data(lookStorage.utf8))) ?? []
     }
     private var visibleStyles: [PhotoStyle] {
-        PhotoStyle.allCases.filter { !favoritesOnly || favorites.contains($0) }
+        let ordered = [PhotoStyle.originalVintage, .unfiltered] + PhotoStyle.allCases.filter {
+            $0 != .originalVintage && $0 != .unfiltered
+        }
+        return ordered.filter { !favoritesOnly || favorites.contains($0) }
     }
 
     var body: some View {
@@ -42,7 +51,7 @@ struct EditorView: View {
             ScrollView {
                 VStack(spacing: 18) {
                     photoView
-                    PhotosPicker(selection: $selection, matching: .images) {
+                    PhotosPicker(selection: $selection, matching: .images, preferredItemEncoding: .current) {
                         Label("Seleccionar foto", systemImage: "photo")
                             .frame(maxWidth: .infinity)
                     }
@@ -55,9 +64,13 @@ struct EditorView: View {
                             Spacer()
                             Text("\(Int(recipe.intensity * 100)) %").monospacedDigit().foregroundStyle(.secondary)
                         }
-                        Slider(value: $recipe.intensity, in: 0...1, step: 0.01)
+                        Slider(value: $recipe.intensity, in: 0...1, step: 0.01) { editing in
+                            interacting = editing
+                            if !editing { schedulePreview() }
+                        }
                             .accessibilityLabel("Intensidad del filtro")
                         adjustments
+                        exportSettings
                         HStack {
                             Button {
                                 lookName = ""
@@ -253,6 +266,31 @@ struct EditorView: View {
         }
     }
 
+    private var exportSettings: some View {
+        DisclosureGroup("Calidad y exportación") {
+            VStack(alignment: .leading, spacing: 12) {
+                Picker("Formato", selection: $exportFormat) {
+                    ForEach(ExportFormat.allCases) { format in Text(format.title).tag(format.rawValue) }
+                }.pickerStyle(.segmented)
+                Toggle("Conservar HDR si está disponible", isOn: $preserveHDR)
+                    .disabled(exportFormat == ExportFormat.jpeg.rawValue)
+                Toggle("Conservar datos de cámara y fecha", isOn: $preserveMetadata)
+                Toggle("Conservar ubicación GPS", isOn: $preserveLocation)
+                    .disabled(!preserveMetadata)
+                Text(exportFormat == ExportFormat.jpeg.rawValue
+                     ? "JPEG exporta en SDR. HEIF permite HDR en fotos compatibles."
+                     : "HEIF conserva HDR cuando la foto lo contiene. La copia mantiene las dimensiones originales.")
+                    .font(.caption).foregroundStyle(.secondary)
+                if let info {
+                    Text("\(info.width) × \(info.height) píxeles · \(info.hdr ? "HDR" : "SDR")")
+                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
+            }.padding(.top, 10)
+        }
+        .padding()
+        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
+    }
+
     private var adjustments: some View {
         VStack(spacing: 14) {
             DisclosureGroup("Luz y color") {
@@ -291,7 +329,10 @@ struct EditorView: View {
                     .monospacedDigit().foregroundStyle(.secondary)
             }.font(.subheadline)
             Slider(value: Binding(get: { recipe.settings[keyPath: key] },
-                                  set: { recipe.settings[keyPath: key] = $0 }), in: range)
+                                  set: { recipe.settings[keyPath: key] = $0 }), in: range) { editing in
+                interacting = editing
+                if !editing { schedulePreview() }
+            }
                 .accessibilityLabel(title)
         }
     }
@@ -329,12 +370,14 @@ struct EditorView: View {
             defer { if photoID == id { loading = false } }
             do {
                 guard let data = try await item.loadTransferable(type: Data.self) else { throw PhotoFilter.Failure.decode }
-                let base = try await Task.detached(priority: .userInitiated) {
-                    try PhotoFilter.render(data, strength: 0, preview: true)
+                let (base, details) = try await Task.detached(priority: .userInitiated) {
+                    let base = try PhotoFilter.preview(data, recipe: EditRecipe(intensity: 0))
+                    return (base, try PhotoFilter.info(data))
                 }.value
                 guard photoID == id else { return }
                 original = data
-                originalPreview = UIImage(data: base)
+                originalPreview = UIImage(cgImage: base)
+                info = details
                 preview = nil
                 thumbnails = [:]
                 comparing = false
@@ -351,16 +394,17 @@ struct EditorView: View {
     @MainActor private func makeThumbnails(_ data: Data, id: UUID) {
         Task {
             let results = await Task.detached(priority: .utility) {
-                var result: [PhotoStyle: Data] = [:]
+                var result: [PhotoStyle: CGImage] = [:]
                 for style in PhotoStyle.allCases {
-                    if let thumb = try? PhotoFilter.render(data, strength: 1, preview: true, style: style, maxPixelSize: 180) {
+                    let recipe = EditRecipe(style: style)
+                    if let thumb = try? PhotoFilter.preview(data, recipe: recipe, maxPixelSize: 180) {
                         result[style] = thumb
                     }
                 }
                 return result
             }.value
             guard photoID == id else { return }
-            thumbnails = results.compactMapValues { UIImage(data: $0) }
+            thumbnails = results.mapValues { UIImage(cgImage: $0) }
         }
     }
 
@@ -370,16 +414,16 @@ struct EditorView: View {
         let id = UUID()
         revision = id
         let edits = recipe
+        let size = interacting ? 900 : 1600
         rendering = true
         previewTask = Task {
             do {
-                try await Task.sleep(nanoseconds: 100_000_000)
-                let data = try await Task.detached(priority: .userInitiated) {
-                    try PhotoFilter.render(original, strength: edits.intensity, preview: true,
-                                           style: edits.style, settings: edits.settings)
+                try await Task.sleep(nanoseconds: 50_000_000)
+                let image = try await Task.detached(priority: .userInitiated) {
+                    try PhotoFilter.preview(original, recipe: edits, maxPixelSize: size)
                 }.value
                 guard !Task.isCancelled, revision == id else { return }
-                preview = UIImage(data: data)
+                preview = UIImage(cgImage: image)
                 rendering = false
             } catch {
                 guard !Task.isCancelled, revision == id else { return }
@@ -392,6 +436,9 @@ struct EditorView: View {
     @MainActor private func savePhoto() {
         guard let original else { return }
         let edits = recipe
+        let options = ExportOptions(format: ExportFormat(rawValue: exportFormat) ?? .heif,
+                                    preserveHDR: preserveHDR, preserveMetadata: preserveMetadata,
+                                    preserveLocation: preserveMetadata && preserveLocation)
         saving = true
         Task {
             defer { saving = false }
@@ -401,14 +448,16 @@ struct EditorView: View {
                 return
             }
             do {
-                let jpeg = try await Task.detached(priority: .userInitiated) {
-                    try PhotoFilter.render(original, strength: edits.intensity, preview: false,
-                                           style: edits.style, settings: edits.settings)
+                let file = try await Task.detached(priority: .userInitiated) {
+                    try PhotoFilter.export(original, recipe: edits, options: options)
                 }.value
+                defer { try? FileManager.default.removeItem(at: file.url) }
                 try await PHPhotoLibrary.shared().performChanges {
-                    PHAssetCreationRequest.forAsset().addResource(with: .photo, data: jpeg, options: nil)
+                    let resource = PHAssetResourceCreationOptions()
+                    resource.uniformTypeIdentifier = file.format.fileType.identifier
+                    PHAssetCreationRequest.forAsset().addResource(with: .photo, fileURL: file.url, options: resource)
                 }
-                notify("Copia guardada en tu fototeca.")
+                notify(file.hdr ? "Copia HDR guardada en Fotos." : "Copia guardada en Fotos.")
             } catch {
                 notify(error.localizedDescription)
             }
