@@ -90,12 +90,12 @@ enum PhotoFilter {
             let scale = textureScale ?? min(2.2, max(0.6, max(image.extent.width, image.extent.height)/3200))
             let result = LightroomRenderer.apply(image, preset: preset, intensity: recipe.intensity,
                                                  grain: recipe.settings.grain, textureScale: scale)
-            return ImageEffects.apply(result, settings: recipe.settings)
+            return recipe.colorTools.apply(to: ImageEffects.apply(result, settings: recipe.settings))
         }
         let style = MetalGrade.apply(image, style: recipe.style, intensity: recipe.intensity,
                                      grain: recipe.settings.grain, adaptive: adaptation,
                                      textureScale: textureScale ?? min(2.2, max(0.6, max(image.extent.width, image.extent.height)/3200)))
-        return ImageEffects.apply(style, settings: recipe.settings)
+        return recipe.colorTools.apply(to: ImageEffects.apply(style, settings: recipe.settings))
     }
 
     private static func toSDR(_ image: CIImage, headroom: Float) -> CIImage {
@@ -168,7 +168,7 @@ enum PhotoFilter {
             let url = FileManager.default.temporaryDirectory
                 .appendingPathComponent(UUID().uuidString).appendingPathExtension(ext)
             do {
-                let noFilter = (recipe.lightroom == nil && recipe.style == .unfiltered) || recipe.intensity == 0
+                let noFilter = recipe.colorTools == ColorTools() && ((recipe.lightroom == nil && recipe.style == .unfiltered) || recipe.intensity == 0)
                 let sameType = UTType(source.type).map {
                     options.format == .jpeg ? $0.conforms(to: .jpeg) : ($0.conforms(to: .heic) || $0.conforms(to: .heif))
                 } ?? false

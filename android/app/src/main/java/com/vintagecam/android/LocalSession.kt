@@ -13,18 +13,19 @@ class LocalSession(private val context: Context) {
     private val index get() = AtomicFile(File(directory, "current.json"))
     private fun image(id: String) = File(directory, "$id.image")
 
-    private fun encode(recipe: EditRecipe): JSONObject = JSONObject()
+    internal fun encode(recipe: EditRecipe): JSONObject = JSONObject()
         .put("style", recipe.style.id).put("intensity", recipe.intensity.toDouble())
         .put("grain", recipe.grain.toDouble()).put("exposure", recipe.exposure.toDouble())
-        .put("crop", recipe.crop.name).put("preset", recipe.preset?.json())
+        .put("crop", recipe.crop.name).put("preset", recipe.preset?.json()).put("colorTools", recipe.colorTools.json())
 
-    private fun decode(json: JSONObject): EditRecipe = EditRecipe(
+    internal fun decode(json: JSONObject): EditRecipe = EditRecipe(
         style = FilmCatalog.styles.find { it.id == json.optString("style") } ?: FilmCatalog.original,
         intensity = json.optDouble("intensity", 1.0).toFloat().coerceIn(0f, 1f),
         grain = json.optDouble("grain", 1.0).toFloat().coerceIn(0f, 2f),
         exposure = json.optDouble("exposure", 0.0).toFloat().coerceIn(-2f, 2f),
         crop = CropRatio.entries.find { it.name == json.optString("crop") } ?: CropRatio.ORIGINAL,
-        preset = json.optJSONObject("preset")?.let { ImportedPreset.fromJson(it) }
+        preset = json.optJSONObject("preset")?.let { ImportedPreset.fromJson(it) },
+        colorTools = json.optJSONObject("colorTools")?.let(ColorTools::fromJson) ?: ColorTools()
     )
 
     private fun record(): JSONObject = JSONObject(index.openRead().bufferedReader().use { it.readText() })

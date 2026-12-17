@@ -55,8 +55,8 @@ class FilmRenderer(context: Context) {
     }
 
     fun render(input: Bitmap, style: FilmStyle, intensity: Float, grain: Float, exposure: Float = 0f,
-               preset: ImportedPreset? = null, scene: SceneProfile? = null, checkCancelled: () -> Unit = {}): Bitmap {
-        if (((!style.hasLut && preset == null) || intensity <= 0f) && exposure == 0f) return input
+               preset: ImportedPreset? = null, scene: SceneProfile? = null, tools: ColorTools = ColorTools(), checkCancelled: () -> Unit = {}): Bitmap {
+        if (((!style.hasLut && preset == null) || intensity <= 0f) && exposure == 0f && !tools.active) return input
         val lut = if (intensity <= 0f) null else if (preset != null) importedCube(preset) else if (style.hasLut && scene != null && style.id in setOf(
             "polaroid600", "golden35", "nightFlash", "nightCity", "chrome80", "cinemaTeal"
         )) adaptiveCube(style.id, scene) else if (style.hasLut) cube(style.id) else null
@@ -71,6 +71,7 @@ class FilmRenderer(context: Context) {
         val rows = IntArray(width * min(32, height))
         val mappedRows = if (gpuColor != null) IntArray(width * min(32, height)) else null
         val color = FloatArray(3)
+        val toolProcessor = if (tools.active) ColorToolsProcessor(tools) else null
         val strength = intensity.coerceIn(0f, 1f)
         val grainAmount = (if (lut != null) preset?.let { it.grain / 100f * 0.065f } ?: style.grain else 0f) * grain.coerceIn(0f, 2f) * (if (adapt) scene!!.grainScale else 1f)
         try {
@@ -116,9 +117,15 @@ class FilmRenderer(context: Context) {
                             color[1] += (g-color[1])*keep
                             color[2] += (b-color[2])*keep
                         }
-                        val rr = Srgb.encode((r + (color[0] - r) * strength) * exposureScale)
-                        val gg = Srgb.encode((g + (color[1] - g) * strength) * exposureScale)
-                        val bb = Srgb.encode((b + (color[2] - b) * strength) * exposureScale)
+                        if (toolProcessor != null) {
+                            color[0] = (r + (color[0]-r)*strength)*exposureScale
+                            color[1] = (g + (color[1]-g)*strength)*exposureScale
+                            color[2] = (b + (color[2]-b)*strength)*exposureScale
+                            toolProcessor.apply(color)
+                        }
+                        val rr = Srgb.encode(if (toolProcessor != null) color[0] else (r + (color[0] - r) * strength) * exposureScale)
+                        val gg = Srgb.encode(if (toolProcessor != null) color[1] else (g + (color[1] - g) * strength) * exposureScale)
+                        val bb = Srgb.encode(if (toolProcessor != null) color[2] else (b + (color[2] - b) * strength) * exposureScale)
                         val luma = ((rr * 54 + gg * 183 + bb * 19) shr 8).coerceIn(0, 255)
                         val noise = if (grainAmount > 0) {
                             val scale = 3200f / max(width, height)

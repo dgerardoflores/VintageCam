@@ -20,6 +20,7 @@ struct EditorView: View {
     @State private var info: PhotoInfo?
     @State private var interacting = false
     @State private var selection: PhotosPickerItem?
+    @State private var referenceSelection: PhotosPickerItem?
     @State private var original: Data?
     @State private var originalPreview: UIImage?
     @State private var preview: UIImage?
@@ -43,6 +44,7 @@ struct EditorView: View {
     @State private var saving = false
     @State private var showCamera = false
     @State private var showVideoLibrary = false
+    @State private var showPhotoProjects = false
     @State private var showObjectRemoval = false
     @State private var beforeObjectRemoval: Data?
     @State private var sharing = false
@@ -137,6 +139,19 @@ struct EditorView: View {
         .background(canvas.ignoresSafeArea())
         .preferredColorScheme(.dark)
         .tint(accent)
+        .onChange(of: referenceSelection) { _, item in
+            guard let item, let original else { return }
+            let id = photoID
+            Task { @MainActor in
+                do {
+                    guard let data = try await item.loadTransferable(type: Data.self) else { throw PhotoFilter.Failure.decode }
+                    let match = try await Task.detached { try ReferenceColor.estimate(source: original, reference: data) }.value
+                    guard photoID == id else { return }
+                    recipe.colorTools.reference = match
+                } catch { notify(error.localizedDescription) }
+                referenceSelection = nil
+            }
+        }
         .onChange(of: selection) { _, item in
             if let item { load(item) }
         }
@@ -215,6 +230,9 @@ struct EditorView: View {
             Button("OK", role: .cancel) {}
         } message: { Text(message ?? "") }
         .sheet(isPresented: $showVideoLibrary) { VideoLibraryView() }
+        .sheet(isPresented: $showPhotoProjects) {
+            PhotoLibraryProjectsView { data, saved in loadCapture(data, recipe: saved) }
+        }
         .fullScreenCover(isPresented: $showCamera) {
             LiveCameraView(recipe: recipe, adaptive: adaptiveEnabled) { data, capturedRecipe in
                 loadCapture(data, recipe: capturedRecipe)
@@ -266,6 +284,16 @@ struct EditorView: View {
         HStack(spacing: 12) {
             if original != nil {
                 Menu {
+                    Button {
+                        guard let original else { return }
+                        let snapshot = recipe
+                        Task {
+                            do {
+                                try await PhotoProjectStore.shared.save(original, recipe: snapshot)
+                                notify("Proyecto guardado en la biblioteca.")
+                            } catch { notify(error.localizedDescription) }
+                        }
+                    } label: { Label("Guardar proyecto", systemImage: "folder.badge.plus") }
                     Button { showObjectRemoval = true } label: {
                         Label("Eliminar objetos con IA", systemImage: "wand.and.stars")
                     }
@@ -300,6 +328,11 @@ struct EditorView: View {
                 .font(.system(size: 21, weight: .semibold))
                 .lineLimit(1)
             Spacer(minLength: 4)
+            Button { showPhotoProjects = true } label: {
+                Image(systemName: "folder").frame(width: 44, height: 44)
+                    .background(surface, in: Circle())
+            }
+            .accessibilityLabel("Biblioteca de proyectos")
             Button { showVideoLibrary = true } label: {
                 Image(systemName: "film").frame(width: 44, height: 44)
                     .background(surface, in: Circle())
@@ -789,7 +822,14 @@ struct EditorView: View {
                     control("Halation", \.halation, 0...1)
                 }.padding(.top, 10)
             }
-            Button("Restablecer ajustes") { recipe.settings = EditSettings() }
+            ColorToolsView(tools: $editor.recipe.colorTools)
+            PhotosPicker(selection: $referenceSelection, matching: .images) {
+                Label("Igualar color con referencia", systemImage: "photo.on.rectangle")
+            }
+            if recipe.colorTools.reference != nil {
+                Button("Quitar referencia") { recipe.colorTools.reference = nil }
+            }
+            Button("Restablecer ajustes") { recipe.settings = EditSettings(); recipe.colorTools = ColorTools() }
                 .font(.caption)
         }
         .font(.subheadline.weight(.medium))

@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
@@ -62,6 +63,11 @@ private fun VintageApp(model: EditorViewModel = viewModel()) {
     val state by model.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var camera by remember { mutableStateOf(false) }
+    var video by remember { mutableStateOf<android.net.Uri?>(null) }
+    var projects by remember { mutableStateOf(false) }
+    var projectMessage by remember { mutableStateOf<String?>(null) }
+    val projectScope = rememberCoroutineScope()
+    val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> video = uri }
     var export by remember { mutableStateOf(false) }
     var preserveMetadata by remember { mutableStateOf(false) }
     var includeLocation by remember { mutableStateOf(false) }
@@ -69,6 +75,9 @@ private fun VintageApp(model: EditorViewModel = viewModel()) {
     var compare by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) { model.open(uri); tab = "Filtros"; compare = false }
+    }
+    val referencePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) model.matchReference(uri)
     }
     val importPreset = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) model.importPreset(uri)
@@ -86,8 +95,8 @@ private fun VintageApp(model: EditorViewModel = viewModel()) {
         if (camera) camera = false else model.close()
     }
     if (camera) {
-        CameraScreen(onClose = { camera = false }, onPhoto = { uri ->
-            camera = false; model.open(uri); tab = "Filtros"; compare = false
+        CameraScreen(recipe = state.recipe, onClose = { camera = false }, onPhoto = { uri ->
+            camera = false; model.openCapture(uri, state.recipe); tab = "Filtros"; compare = false
         })
         return
     }
@@ -100,6 +109,15 @@ private fun VintageApp(model: EditorViewModel = viewModel()) {
                 color = Color.White, modifier = Modifier.weight(1f))
             if (state.source != null) {
                 Spacer(Modifier.weight(1f))
+                TextButton(onClick = {
+                    val uri = state.uri
+                    val recipe = state.recipe
+                    if (uri != null) projectScope.launch {
+                        try { savePhotoProject(context, uri, recipe); projectMessage = "Proyecto guardado." }
+                        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                        catch (e: Exception) { projectMessage = e.message ?: "No se pudo guardar el proyecto." }
+                    }
+                }) { Text("Proyecto") }
                 TextButton(onClick = { export = true }, enabled = !state.saving) { Text("Opciones") }
                 Button(onClick = { model.save(false, preserveMetadata, includeLocation) },
                     enabled = !state.rendering && !state.saving) {
@@ -116,6 +134,8 @@ private fun VintageApp(model: EditorViewModel = viewModel()) {
                 Spacer(Modifier.height(28.dp))
                 Button(onClick = openPhotos, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Abrir fototeca") }
                 OutlinedButton(onClick = openCamera, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Abrir cámara") }
+                OutlinedButton(onClick = { projects = true }, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Biblioteca de proyectos") }
+                OutlinedButton(onClick = { videoPicker.launch("video/*") }, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Exportar video") }
                 if (state.loading) CircularProgressIndicator()
                 if (state.sessionAvailable) {
                     TextButton(onClick = model::resumeSession, enabled = !state.loading) { Text("Recuperar última sesión") }
@@ -188,7 +208,15 @@ private fun VintageApp(model: EditorViewModel = viewModel()) {
                         Slider(value = state.recipe.exposure, onValueChange = { v -> model.edit(coalesce = true) { it.copy(exposure = v) } }, valueRange = -2f..2f)
                         Text("Grano · ${(state.recipe.grain*100).roundToInt()}%", color = Color.White)
                         Slider(value = state.recipe.grain, onValueChange = { v -> model.edit(coalesce = true) { it.copy(grain = v) } }, valueRange = 0f..2f)
-                        TextButton(onClick = { model.edit { it.copy(exposure = 0f, grain = 1f) } }) { Text("Restablecer") }
+                        ColorToolsPanel(state.recipe.colorTools) { tools ->
+                            model.edit(coalesce = true) { it.copy(colorTools = tools) }
+                        }
+                        OutlinedButton(onClick = {
+                            referencePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        }) { Text("Igualar color con referencia") }
+                        TextButton(onClick = { model.edit { it.copy(colorTools = it.colorTools.copy(match = null)) } },
+                            enabled = state.recipe.colorTools.match != null) { Text("Quitar referencia") }
+                        TextButton(onClick = { model.edit { it.copy(exposure = 0f, grain = 1f, colorTools = ColorTools()) } }) { Text("Restablecer") }
                     }
                     else -> {
                         Text("Proporción", color = Color.White)
@@ -223,6 +251,10 @@ private fun VintageApp(model: EditorViewModel = viewModel()) {
                 TextButton(onClick = { export = false; model.save(true, preserveMetadata, includeLocation) }) { Text("Optimizada") }
             })
     }
+    if (projects) PhotoProjectsDialog(onClose = { projects = false }) { uri, recipe -> model.openProject(uri, recipe) }
+    projectMessage?.let { AlertDialog(onDismissRequest = { projectMessage = null }, text = { Text(it) },
+        confirmButton = { TextButton(onClick = { projectMessage = null }) { Text("Aceptar") } }) }
+    video?.let { uri -> VideoExportDialog(uri, state.recipe.style) { video = null } }
     state.message?.let { message ->
         AlertDialog(onDismissRequest = { model.clearMessage() }, text = { Text(message) },
             confirmButton = { TextButton(onClick = { model.clearMessage() }) { Text("OK") } },

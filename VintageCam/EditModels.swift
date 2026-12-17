@@ -26,11 +26,12 @@ struct EditRecipe: Codable, Equatable, Sendable {
     var intensity = 1.0
     var settings = EditSettings()
     var crop = CropSettings()
+    var colorTools = ColorTools()
 }
 
 // Los estilos guardados antes de incorporar el recorte mantienen el encuadre original.
 extension EditRecipe {
-    private enum CodingKeys: String, CodingKey { case style, lightroom, intensity, settings, crop }
+    private enum CodingKeys: String, CodingKey { case style, lightroom, intensity, settings, crop, colorTools }
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         style = try values.decodeIfPresent(PhotoStyle.self, forKey: .style) ?? .originalVintage
@@ -38,6 +39,7 @@ extension EditRecipe {
         intensity = try values.decodeIfPresent(Double.self, forKey: .intensity) ?? 1
         settings = try values.decodeIfPresent(EditSettings.self, forKey: .settings) ?? EditSettings()
         crop = try values.decodeIfPresent(CropSettings.self, forKey: .crop) ?? CropSettings()
+        colorTools = try values.decodeIfPresent(ColorTools.self, forKey: .colorTools) ?? ColorTools()
     }
 }
 

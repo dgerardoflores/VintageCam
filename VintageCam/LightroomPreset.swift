@@ -135,7 +135,11 @@ private final class PresetXMLReader: NSObject, XMLParserDelegate {
 }
 
 enum LightroomRenderer {
-    private static let cache = NSCache<NSString, NSData>()
+    private static let cache: NSCache<NSString, NSData> = {
+        let cache = NSCache<NSString, NSData>()
+        cache.totalCostLimit = 24 * 1024 * 1024
+        return cache
+    }()
     private static func clamp(_ x: Double) -> Double { min(1, max(0, x)) }
     private static func smooth(_ a: Double, _ b: Double, _ x: Double) -> Double {
         let t = clamp((x-a)/(b-a))
@@ -165,7 +169,9 @@ enum LightroomRenderer {
     }
 
     private static func cube(_ preset: LightroomPreset) -> Data {
-        let key = preset.id.uuidString as NSString
+        let signature = preset.values.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ";")
+        let curves = preset.curves.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ";")
+        let key = (signature + "|" + curves) as NSString
         if let data = cache.object(forKey: key) { return data as Data }
         let v = preset.values
         func value(_ key: String) -> Double { min(100, max(-100, v[key] ?? 0))/100 }

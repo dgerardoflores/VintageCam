@@ -6,6 +6,10 @@
 - [Preparación y verificación](development.md)
 - [Android](../android/README.md)
 
+## Guías
+
+- [Color, referencias y proyectos](guides/color-and-projects.md)
+
 ## Guías de iOS
 
 - [Asistente de composición](guides/camera-assistant.md)

@@ -7,6 +7,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+        000000000000000000000095 /* PhotoProjects.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000094 /* PhotoProjects.swift */; };
+        000000000000000000000093 /* ColorToolsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000092 /* ColorToolsView.swift */; };
+        000000000000000000000091 /* ColorTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000090 /* ColorTools.swift */; };
         000000000000000000000072 /* CameraTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000071 /* CameraTypes.swift */; };
         000000000000000000000074 /* CameraPipeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000073 /* CameraPipeline.swift */; };
         000000000000000000000076 /* CameraViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000075 /* CameraViewModel.swift */; };
@@ -39,6 +42,9 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+        000000000000000000000094 /* PhotoProjects.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoProjects.swift; sourceTree = "<group>"; };
+        000000000000000000000092 /* ColorToolsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColorToolsView.swift; sourceTree = "<group>"; };
+        000000000000000000000090 /* ColorTools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColorTools.swift; sourceTree = "<group>"; };
         000000000000000000000071 /* CameraTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraTypes.swift; sourceTree = "<group>"; };
         000000000000000000000073 /* CameraPipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraPipeline.swift; sourceTree = "<group>"; };
         000000000000000000000075 /* CameraViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraViewModel.swift; sourceTree = "<group>"; };
@@ -93,6 +99,9 @@
 		000000000000000000000003 /* VintageCam */ = {
 			isa = PBXGroup;
 			children = (
+                000000000000000000000094 /* PhotoProjects.swift */,
+                000000000000000000000092 /* ColorToolsView.swift */,
+                000000000000000000000090 /* ColorTools.swift */,
                 000000000000000000000070 /* Camera */,
                 000000000000000000000079 /* Utilities */,
                 00000000000000000000007C /* PhotoEditor */,
@@ -238,6 +247,9 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+                000000000000000000000095 /* PhotoProjects.swift in Sources */,
+                000000000000000000000093 /* ColorToolsView.swift in Sources */,
+                000000000000000000000091 /* ColorTools.swift in Sources */,
                 000000000000000000000072 /*  CameraTypes.swift in Sources */,
                 000000000000000000000074 /*  CameraPipeline.swift in Sources */,
                 000000000000000000000076 /*  CameraViewModel.swift in Sources */,

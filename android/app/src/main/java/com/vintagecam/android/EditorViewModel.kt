@@ -32,7 +32,8 @@ data class EditRecipe(
     val grain: Float = 1f,
     val exposure: Float = 0f,
     val crop: CropRatio = CropRatio.ORIGINAL,
-    val preset: ImportedPreset? = null
+    val preset: ImportedPreset? = null,
+    val colorTools: ColorTools = ColorTools()
 )
 
 data class EditorState(
@@ -73,8 +74,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private var saveJob: Job? = null
 
     fun open(uri: Uri) { open(uri, null) }
+    fun openCapture(uri: Uri, recipe: EditRecipe) { open(uri, null, recipe) }
+    fun openProject(uri: Uri, recipe: EditRecipe) { open(uri, null, recipe) }
 
-    private fun open(uri: Uri, restored: LocalSession.Restored?) {
+    private fun open(uri: Uri, restored: LocalSession.Restored?, captureRecipe: EditRecipe? = null) {
         if (saveJob?.isActive == true) return
         loadJob?.cancel()
         renderJob?.cancel()
@@ -93,7 +96,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 history.clear()
                 sessionJob?.cancel()
                 sessionId = null
-                val initial = restored?.recipe ?: EditRecipe()
+                val initial = restored?.recipe ?: captureRecipe ?: EditRecipe()
                 mutable.value = EditorState(uri = uri, source = source, preview = source, scene = scene,
                     recipe = initial, presets = mutable.value.presets, sessionAvailable = sessions.available())
                 schedule()
@@ -156,6 +159,22 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun matchReference(uri: Uri) {
+        val source = mutable.value.source ?: return
+        viewModelScope.launch {
+            try {
+                val match = withContext(Dispatchers.IO) {
+                    val reference = repository.decode(uri, preview = true)
+                    try { ColorMatch.estimate(source, reference) } finally { reference.recycle() }
+                }
+                if (mutable.value.source === source) {
+                    edit { it.copy(colorTools = it.colorTools.copy(match = match)) }
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { mutable.update { it.copy(message = e.message ?: "No se pudo comparar la referencia.") } }
+        }
+    }
+
     fun setAdaptive(enabled: Boolean) {
         mutable.update { it.copy(adaptive = enabled, savedUri = null) }
         schedule()
@@ -181,7 +200,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     for (factor in listOf(1f, 0.85f, 0.70f)) {
                         effective = r.intensity * factor
                         result = renderer.render(original, r.style, effective, r.grain, r.exposure, r.preset,
-                            if (snapshot.adaptive) SceneAnalysis.cropFaces(snapshot.scene, source.width, source.height, r.crop.value) else null) { context.ensureActive() }
+                            if (snapshot.adaptive) SceneAnalysis.cropFaces(snapshot.scene, source.width, source.height, r.crop.value) else null, r.colorTools) { context.ensureActive() }
                         if (QualityReview.problems(original, result).isEmpty()) break
                         if (result !== original) result.recycle()
                         result = original
@@ -189,7 +208,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     if (result === original) {
                         effective = 0f
                         result = renderer.render(original, r.style, 0f, r.grain, r.exposure, r.preset,
-                            if (snapshot.adaptive) SceneAnalysis.cropFaces(snapshot.scene, source.width, source.height, r.crop.value) else null) { context.ensureActive() }
+                            if (snapshot.adaptive) SceneAnalysis.cropFaces(snapshot.scene, source.width, source.height, r.crop.value) else null, r.colorTools) { context.ensureActive() }
                     }
                     Pair(result, effective)
                 }
@@ -214,7 +233,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 val result = withContext(Dispatchers.Default) {
                     val context = currentCoroutineContext()
                     val r = snapshot.recipe
-                    renderer.render(r.crop.crop(source), r.style, snapshot.reviewedIntensity ?: r.intensity, r.grain, r.exposure, r.preset, if (snapshot.adaptive) SceneAnalysis.cropFaces(snapshot.scene, source.width, source.height, r.crop.value) else null) { context.ensureActive() }
+                    renderer.render(r.crop.crop(source), r.style, snapshot.reviewedIntensity ?: r.intensity, r.grain, r.exposure, r.preset, if (snapshot.adaptive) SceneAnalysis.cropFaces(snapshot.scene, source.width, source.height, r.crop.value) else null, r.colorTools) { context.ensureActive() }
                 }
                 val saved = repository.save(result, uri, preserveMetadata, includeLocation)
                 mutable.update { current ->
