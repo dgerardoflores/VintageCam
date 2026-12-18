@@ -27,6 +27,8 @@ struct LiveCameraView: View {
     @AppStorage("compositionZoomSuggestions") private var zoomSuggestions = true
     @State private var showAssistantSettings = false
     @State private var showZoomHelp = false
+    @State private var showFilters = false
+    @State private var videoMode = false
     @State private var pinchStart: CGFloat?
     @State private var focusPoint: CGPoint?
     @State private var focusTask: Task<Void, Never>?
@@ -72,124 +74,41 @@ struct LiveCameraView: View {
         GeometryReader { geometry in
             ZStack {
                 Color.black.ignoresSafeArea()
-                VStack(spacing: 12) {
-                    HStack {
-                        Button {
-                            if previous != nil { confirmClose = true } else { dismiss() }
-                        } label: {
-                            Image(systemName: "xmark").frame(width: 44, height: 44)
-                        }.disabled(model.recording || videoBusy).accessibilityLabel("Cerrar cámara")
-                        Spacer()
-                        Text("Cámara").font(.headline)
-                        Spacer()
-                        Button { gridEnabled.toggle() } label: {
-                            Image(systemName: gridEnabled ? "grid" : "grid.circle")
-                                .frame(width: 44, height: 44)
-                                .foregroundStyle(gridEnabled ? .yellow : .white)
-                        }
-                        .accessibilityLabel(gridEnabled ? "Ocultar cuadrícula" : "Mostrar cuadrícula")
-                        .accessibilityAddTraits(gridEnabled ? .isSelected : [])
-                        Button { levelEnabled.toggle() } label: {
-                            Image(systemName: "gyroscope").frame(width: 44, height: 44)
-                                .foregroundStyle(levelEnabled ? .yellow : .white)
-                        }
-                        .accessibilityLabel(levelEnabled ? "Ocultar nivel" : "Mostrar nivel")
-                        .accessibilityAddTraits(levelEnabled ? .isSelected : [])
-                        Button { showAssistantSettings = true } label: {
-                            Image(systemName: "slider.horizontal.3").frame(width: 44, height: 44)
-                                .foregroundStyle(guideEnabled ? .yellow : .white)
-                        }.accessibilityLabel("Configuración del asistente")
-                        Button {
-                            cancelCountdown()
-                            bias = 0
-                            model.switchCamera()
-                        } label: {
-                            Image(systemName: "arrow.triangle.2.circlepath.camera").frame(width: 44, height: 44)
-                        }.accessibilityLabel("Cambiar cámara")
-                    }
-                    .disabled(model.recording || videoBusy)
-                    if let frame = model.frame {
-                        cameraPreview(frame)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 16).fill(.white.opacity(0.06))
-                            if let error = model.error {
-                                VStack(spacing: 12) {
-                                    Text(error).multilineTextAlignment(.center)
-                                    Button("Abrir Ajustes") {
-                                        if let url = URL(string: UIApplication.openSettingsURLString) {
-                                            UIApplication.shared.open(url)
+                VStack(spacing: 0) {
+                    cameraToolbar
+                        .frame(height: 48)
+                        .padding(.horizontal, 12)
+                    let aspect = recipe.crop.ratio.aspect ?? (3.0 / 4)
+                    let previewHeight = min(geometry.size.width / aspect,
+                                            max(0, geometry.size.height - 48 - 164))
+                    let previewWidth = min(geometry.size.width, previewHeight * aspect)
+                    Group {
+                        if let frame = model.frame {
+                            cameraPreview(frame)
+                        } else {
+                            ZStack {
+                                Color.black
+                                if let error = model.error {
+                                    VStack(spacing: 12) {
+                                        Text(error).multilineTextAlignment(.center)
+                                        Button("Abrir Ajustes") {
+                                            if let url = URL(string: UIApplication.openSettingsURLString) {
+                                                UIApplication.shared.open(url)
+                                            }
                                         }
-                                    }
-                                }.padding()
-                            } else { ProgressView() }
-                        }.frame(maxHeight: .infinity)
-                    }
-                    captureControls
-                    if let previous {
-                        Button("Usar foto anterior") { accept(previous) }
-                            .font(.caption.weight(.semibold))
-                    }
-                    zoomControls
-                    ScrollView(.horizontal) {
-                        HStack(spacing: 8) {
-                            ForEach(PhotoStyle.allCases) { style in
-                                Button {
-                                    recipe.lightroom = nil
-                                    recipe.style = style
-                                } label: {
-                                    Text(style.name).font(.caption.weight(.medium))
-                                        .padding(.horizontal, 12).frame(height: 36)
-                                        .background(recipe.lightroom == nil && recipe.style == style ? .white.opacity(0.25) : .white.opacity(0.08),
-                                                    in: Capsule())
-                                }
+                                    }.padding()
+                                } else { ProgressView() }
                             }
                         }
-                    }.scrollIndicators(.hidden)
-                    .disabled(model.recording || videoBusy)
-                    HStack {
-                        Text("Intensidad").font(.caption)
-                        Slider(value: $recipe.intensity, in: 0...1)
-                            .accessibilityLabel("Intensidad del filtro en vivo")
-                        Text("\(Int(recipe.intensity * 100)) %").font(.caption.monospacedDigit())
-                    }.disabled(model.recording || videoBusy)
-                    HStack {
-                        Text("Formato").font(.caption)
-                        Spacer()
-                        Picker("Formato", selection: $recipe.crop.ratio) {
-                            ForEach(SocialRatio.allCases) { ratio in Text(ratio.title).tag(ratio) }
-                        }.pickerStyle(.menu)
-                    }.disabled(model.recording || videoBusy)
-                    HStack(spacing: 24) {
-                    Button {
-                        if countdown != nil { cancelCountdown() } else { startCapture() }
-                    } label: {
-                        ZStack {
-                            Circle().stroke(.white, lineWidth: 3).frame(width: 66, height: 66)
-                            if let countdown { Text("\(countdown)").font(.title.bold()) }
-                            else if model.capturing || reviewing { ProgressView() }
-                            else { Circle().fill(.white).frame(width: 54, height: 54) }
-                        }
                     }
-                    .disabled(model.frame == nil || model.capturing || reviewing || model.recording || videoBusy)
-                    .accessibilityLabel(countdown == nil ? "Tomar foto" : "Cancelar temporizador")
-                    Button {
-                        if model.recording { videoBusy = true; model.stopVideo() }
-                        else { showVideoModes = true }
-                    } label: {
-                        Image(systemName: model.recording ? "stop.circle.fill" : "video.circle")
-                            .font(.system(size: 36))
-                            .foregroundStyle(model.recording ? Color.red : Color.white)
-                            .frame(width: 48, height: 48)
-                    }
-                    .disabled(model.frame == nil || model.capturing || reviewing || videoBusy || countdown != nil)
-                    .accessibilityLabel(model.recording ? "Detener video" : "Grabar video")
-                    }
+                    .frame(width: previewWidth, height: previewHeight)
+                    .clipped()
+                    .frame(width: geometry.size.width)
+                    Spacer(minLength: 0)
+                    cameraDock
+                        .frame(height: 164)
+                        .padding(.horizontal, 16)
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
-                .padding(.bottom, max(8, geometry.safeAreaInsets.bottom / 2))
             }
         }
         .foregroundStyle(.white)
@@ -311,6 +230,7 @@ struct LiveCameraView: View {
             model.captureOptions(flash: flash, night: enabled)
         }
         .sheet(isPresented: $showAssistantSettings) { CameraAssistantSettingsView() }
+        .sheet(isPresented: $showFilters) { cameraFilterPanel }
         .onChange(of: lightEnabled) { _, enabled in model.setLightEnabled(enabled) }
         .onChange(of: sharpnessEnabled) { _, enabled in model.setSharpnessEnabled(enabled) }
         .onChange(of: guideEnabled) { _, _ in
@@ -349,8 +269,15 @@ struct LiveCameraView: View {
         }
     }
 
-    private var captureControls: some View {
-        HStack(spacing: 20) {
+    private var cameraToolbar: some View {
+        HStack(spacing: 8) {
+            Button {
+                if previous != nil { confirmClose = true } else { dismiss() }
+            } label: {
+                Image(systemName: "xmark").frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("Cerrar cámara")
+            Spacer()
             Menu {
                 ForEach(model.capabilities.flash, id: \.self) { value in
                     Button {
@@ -364,38 +291,168 @@ struct LiveCameraView: View {
             } label: {
                 Image(systemName: flash.symbol).frame(width: 44, height: 44)
             }
-            .disabled(model.capabilities.flash.count < 2)
+            .disabled(model.capabilities.flash.count < 2 || videoMode)
             .accessibilityLabel("Flash: \(flash.title)")
-            Button { night.toggle() } label: {
-                Image(systemName: night ? "moon.stars.fill" : "moon.stars")
-                    .foregroundStyle(night ? Color.yellow : Color.white)
-                    .frame(width: 44, height: 44)
-            }
-            .accessibilityLabel(night ? "Desactivar modo nocturno" : "Activar modo nocturno")
             Menu {
                 ForEach([0, 3, 10], id: \.self) { seconds in
-                    Button { timer = seconds } label: {
+                    Button {
+                        timer = seconds
+                    } label: {
                         if timer == seconds { Label(seconds == 0 ? "Apagado" : "\(seconds) segundos", systemImage: "checkmark") }
                         else { Text(seconds == 0 ? "Apagado" : "\(seconds) segundos") }
                     }
                 }
             } label: {
-                HStack(spacing: 3) {
-                    Image(systemName: "timer")
-                    if timer > 0 { Text("\(timer)s").font(.caption.monospacedDigit()) }
-                }.frame(minWidth: 44, minHeight: 44)
+                Image(systemName: "timer").frame(width: 44, height: 44)
+                    .foregroundStyle(timer == 0 ? .white : .yellow)
             }
-            .accessibilityLabel(timer == 0 ? "Temporizador apagado" : "Temporizador de \(timer) segundos")
-            Button { burstEnabled.toggle() } label: {
-                Label(burstEnabled ? "Ráfaga · sin flash" : "Ráfaga", systemImage: "square.stack.3d.up")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(burstEnabled ? Color.yellow : Color.white)
+            .disabled(videoMode)
+            .accessibilityLabel("Temporizador")
+            Menu {
+                Button { gridEnabled.toggle() } label: {
+                    Label(gridEnabled ? "Ocultar cuadrícula" : "Mostrar cuadrícula", systemImage: "grid")
+                }
+                Button { levelEnabled.toggle() } label: {
+                    Label(levelEnabled ? "Ocultar nivel" : "Mostrar nivel", systemImage: "gyroscope")
+                }
+                Button { night.toggle() } label: {
+                    Label(night ? "Desactivar noche" : "Activar noche", systemImage: "moon.stars")
+                }
+                Button { burstEnabled.toggle() } label: {
+                    Label(burstEnabled ? "Desactivar ráfaga" : "Activar ráfaga", systemImage: "square.stack")
+                }
+                Button { showAssistantSettings = true } label: {
+                    Label("Asistente de cámara", systemImage: "slider.horizontal.3")
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle").frame(width: 44, height: 44)
             }
-            .accessibilityAddTraits(burstEnabled ? .isSelected : [])
-            Spacer()
-            Text(model.capabilities.heif ? "HEIF" : "JPEG")
-                .font(.caption2.weight(.semibold)).foregroundStyle(.white.opacity(0.65))
+            .accessibilityLabel("Controles de cámara")
         }
+        .disabled(model.recording || videoBusy)
+    }
+
+    private var cameraDock: some View {
+        VStack(spacing: 0) {
+            zoomControls
+                .frame(height: 42)
+            HStack(spacing: 24) {
+                modeButton("Foto", selected: !videoMode) { videoMode = false }
+                modeButton("Video", selected: videoMode) { videoMode = true }
+            }
+            .frame(height: 34)
+            .gesture(DragGesture(minimumDistance: 20).onEnded { value in
+                guard !model.recording, !videoBusy else { return }
+                if abs(value.translation.width) > abs(value.translation.height) {
+                    videoMode = value.translation.width < 0
+                }
+            })
+            HStack {
+                Button { showFilters = true } label: {
+                    Image(systemName: "camera.filters")
+                        .font(.system(size: 25))
+                        .frame(width: 52, height: 60)
+                }
+                .disabled(model.recording || videoBusy || countdown != nil)
+                .accessibilityLabel("Filtros y formato")
+                Spacer()
+                Button {
+                    if videoMode {
+                        if model.recording { videoBusy = true; model.stopVideo() }
+                        else { showVideoModes = true }
+                    } else if countdown != nil { cancelCountdown() }
+                    else { startCapture() }
+                } label: {
+                    ZStack {
+                        Circle().stroke(.white, lineWidth: 3).frame(width: 66, height: 66)
+                        if videoMode {
+                            if model.recording {
+                                RoundedRectangle(cornerRadius: 5).fill(.red).frame(width: 28, height: 28)
+                            } else { Circle().fill(.red).frame(width: 54, height: 54) }
+                        } else if let countdown { Text("\(countdown)").font(.title.bold()) }
+                        else if model.capturing || reviewing { ProgressView() }
+                        else { Circle().fill(.white).frame(width: 54, height: 54) }
+                    }
+                }
+                .disabled(model.frame == nil || model.capturing || reviewing || videoBusy)
+                .accessibilityLabel(videoMode ? (model.recording ? "Detener video" : "Grabar video") : "Tomar foto")
+                Spacer()
+                Button {
+                    cancelCountdown()
+                    bias = 0
+                    model.switchCamera()
+                } label: {
+                    Image(systemName: "arrow.triangle.2.circlepath.camera")
+                        .font(.system(size: 25))
+                        .frame(width: 52, height: 60)
+                }
+                .disabled(model.recording || videoBusy || countdown != nil)
+                .accessibilityLabel("Cambiar cámara")
+            }
+            .frame(height: 72)
+        }
+        .disabled(videoBusy || model.recording && !videoMode)
+    }
+
+    private func modeButton(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title.uppercased())
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(selected ? .yellow : .white.opacity(0.7))
+                .frame(minWidth: 60, minHeight: 32)
+        }
+        .disabled(model.recording || videoBusy || countdown != nil)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var cameraFilterPanel: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 16) {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 8) {
+                        ForEach(PhotoStyle.allCases) { style in
+                            Button {
+                                recipe.lightroom = nil
+                                recipe.style = style
+                            } label: {
+                                Text(style.name)
+                                    .font(.subheadline.weight(.medium))
+                                    .padding(.horizontal, 14).frame(height: 40)
+                                    .background(recipe.lightroom == nil && recipe.style == style
+                                                ? Color.yellow : Color.white.opacity(0.12), in: Capsule())
+                                    .foregroundStyle(recipe.lightroom == nil && recipe.style == style ? Color.black : Color.white)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(recipe.lightroom == nil && recipe.style == style ? .isSelected : [])
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                }
+                .scrollIndicators(.hidden)
+                HStack {
+                    Text("Intensidad").font(.subheadline)
+                    Slider(value: $recipe.intensity, in: 0...1)
+                        .tint(.yellow)
+                    Text("\(Int(recipe.intensity * 100))%").font(.caption.monospacedDigit())
+                }
+                .padding(.horizontal, 16)
+                Picker("Formato", selection: $recipe.crop.ratio) {
+                    ForEach(SocialRatio.allCases) { ratio in Text(ratio.title).tag(ratio) }
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 16)
+                Spacer(minLength: 0)
+            }
+            .padding(.top, 8)
+            .navigationTitle("Filtros y formato")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Listo") { showFilters = false } }
+            }
+        }
+        .preferredColorScheme(.dark)
+        .presentationDetents([.height(230), .medium])
+        .presentationDragIndicator(.visible)
     }
 
     private func beginVideo(_ mode: VideoAudioMode, music: URL?) {
@@ -524,63 +581,47 @@ struct LiveCameraView: View {
     }
 
     private var zoomControls: some View {
-        VStack(spacing: 5) {
-            ScrollView(.horizontal) {
-                HStack(spacing: 8) {
-                    ForEach(model.zoomChoices, id: \.self) { value in
-                        let selected = abs(model.zoom - value) < 0.05
-                        let quality = model.zoomQuality.quality(at: value)
-                        Button { model.setZoom(value) } label: {
-                            Text(ZoomFormatting.label(value))
-                                .font(.caption.weight(.semibold).monospacedDigit())
-                                .foregroundStyle(selected ? .black : .white)
-                                .frame(minWidth: 40, minHeight: 40)
-                                .background(selected ? .yellow : .white.opacity(0.14), in: Circle())
-                                .overlay(alignment: .bottomTrailing) {
-                                    if quality == .digital {
-                                        Image(systemName: "exclamationmark.triangle.fill")
-                                            .font(.system(size: 10))
-                                            .foregroundStyle(.orange)
-                                            .background(.black, in: Circle())
-                                    }
-                                }
-                        }
-                        .accessibilityLabel("Zoom \(ZoomFormatting.label(value)), \(quality.title)")
-                        .accessibilityAddTraits(selected ? .isSelected : [])
-                    }
-                    if !model.zoomChoices.contains(where: { abs($0-model.zoom) < 0.05 }) {
-                        Text(ZoomFormatting.label(model.zoom))
-                            .font(.caption.weight(.semibold).monospacedDigit())
-                            .foregroundStyle(.yellow)
-                    }
+        HStack(spacing: 6) {
+            ForEach(model.zoomChoices, id: \.self) { value in
+                let selected = abs(model.zoom - value) < 0.05
+                Button { model.setZoom(value) } label: {
+                    Text(ZoomFormatting.label(value))
+                        .font(.caption.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(selected ? .black : .white)
+                        .frame(width: selected ? 38 : 34, height: selected ? 38 : 34)
+                        .background(selected ? Color.yellow : Color.white.opacity(0.12), in: Circle())
                 }
-                .frame(maxWidth: .infinity)
+                .accessibilityLabel("Zoom \(ZoomFormatting.label(value)), \(model.zoomQuality.quality(at: value).title)")
+                .accessibilityAddTraits(selected ? .isSelected : [])
             }
-            .scrollIndicators(.hidden)
-            let quality = model.zoomQuality.quality(at: model.zoom)
+            if !model.zoomChoices.contains(where: { abs($0-model.zoom) < 0.05 }) {
+                Text(ZoomFormatting.label(model.zoom))
+                    .font(.caption.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(.yellow)
+            }
             Button { showZoomHelp = true } label: {
-                Label(quality.title, systemImage: quality.symbol)
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(quality == .digital ? Color.orange : Color.white.opacity(0.75))
+                Image(systemName: model.zoomQuality.quality(at: model.zoom).symbol)
+                    .font(.caption)
+                    .foregroundStyle(model.zoomQuality.quality(at: model.zoom) == .digital ? Color.orange : .white.opacity(0.6))
             }
-            .accessibilityHint("Explica cómo se estima la calidad del zoom")
+            .accessibilityLabel("Calidad del zoom")
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Zoom")
         .alert("Calidad del zoom", isPresented: $showZoomHelp) {
             Button("Entendido", role: .cancel) {}
         } message: {
-            Text("Los puntos nativos y el límite de ampliación se estiman con el formato activo de la cámara. Un aumento digital puede perder detalle. La lente elegida y el procesamiento final dependen de la luz, la distancia y el dispositivo.")
+            Text("El aumento digital puede perder detalle. La lente depende de la luz y del dispositivo.")
         }
     }
 
     private func cameraPreview(_ frame: UIImage) -> some View {
         GeometryReader { geo in
-            let scale = min(geo.size.width / max(1, frame.size.width),
-                            geo.size.height / max(1, frame.size.height))
-            let size = CGSize(width: frame.size.width * scale, height: frame.size.height * scale)
+            let size = geo.size
+            let scale = max(size.width / max(1, frame.size.width),
+                            size.height / max(1, frame.size.height))
+            let imageSize = CGSize(width: frame.size.width * scale, height: frame.size.height * scale)
             ZStack {
-                Image(uiImage: frame).resizable().scaledToFit()
+                Image(uiImage: frame).resizable().scaledToFill()
+                    .frame(width: size.width, height: size.height).clipped()
                 if gridEnabled {
                     Path { path in
                         for fraction in [CGFloat(1.0/3), CGFloat(2.0/3)] {
@@ -608,6 +649,15 @@ struct LiveCameraView: View {
                 }
             }
             .frame(width: size.width, height: size.height)
+            .overlay(alignment: .topLeading) {
+                if let previous {
+                    Button("Usar foto anterior") { accept(previous) }
+                        .font(.caption.weight(.semibold))
+                        .padding(8)
+                        .background(.black.opacity(0.65), in: Capsule())
+                        .padding(8)
+                }
+            }
             .overlay(alignment: .top) {
                 if guideEnabled, let hint = model.guidance {
                     CompositionGuideBadge(hint: hint, allowZoom: zoomSuggestions) { value in
@@ -634,7 +684,7 @@ struct LiveCameraView: View {
                     .allowsHitTesting(false)
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 16))
+            .clipped()
             .contentShape(Rectangle())
             .gesture(MagnificationGesture().onChanged { magnification in
                 if pinchStart == nil { pinchStart = model.zoom }
@@ -650,7 +700,9 @@ struct LiveCameraView: View {
                         focusPoint = point
                         focusTask?.cancel()
                         holdTask?.cancel()
-                        model.focus(CGPoint(x: point.x/size.width, y: point.y/size.height))
+                        let x = (point.x + (imageSize.width - size.width) / 2) / max(1, imageSize.width)
+                        let y = (point.y + (imageSize.height - size.height) / 2) / max(1, imageSize.height)
+                        model.focus(CGPoint(x: min(1, max(0, x)), y: min(1, max(0, y))))
                         if model.capabilities.canLock {
                             holdTask = Task { @MainActor in
                                 try? await Task.sleep(for: .seconds(0.7))
