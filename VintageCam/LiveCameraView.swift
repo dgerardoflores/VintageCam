@@ -333,12 +333,12 @@ struct LiveCameraView: View {
                     }
                 }
             } label: {
-                Image(systemName: flash.symbol)
-                    .foregroundStyle(flash == .on ? Color.yellow : Color.white)
+                Image(systemName: (night || burstEnabled ? CameraFlash.off : flash).symbol)
+                    .foregroundStyle(flash == .on && !night && !burstEnabled ? Color.yellow : Color.white)
                     .frame(width: 44, height: 44)
             }
-            .disabled(videoMode || model.capabilities.flash.count < 2)
-            .accessibilityLabel("Flash: \(flash.title)")
+            .disabled(videoMode || burstEnabled || model.capabilities.flash.count < 2)
+            .accessibilityLabel("Flash: \((night || burstEnabled ? CameraFlash.off : flash).title)")
             Spacer()
             Button {
                 toolsOpen.toggle()
@@ -404,6 +404,8 @@ struct LiveCameraView: View {
         case .flash:
             if videoMode {
                 Text("Flash disponible en Foto").font(.caption).foregroundStyle(.secondary)
+            } else if burstEnabled {
+                Text("Desactiva la ráfaga en Más para usar el flash.").font(.caption)
             } else {
                 HStack {
                     ForEach(model.capabilities.flash, id: \.self) { value in
@@ -434,7 +436,7 @@ struct LiveCameraView: View {
             if videoMode { Text("Temporizador disponible en Foto").font(.caption) }
             else {
                 HStack {
-                    ForEach([0, 3, 10], id: \.self) { seconds in
+                    ForEach(CameraCountdown.choices, id: \.self) { seconds in
                         toolChoice(seconds == 0 ? "Apagado" : "\(seconds)s", selected: timer == seconds) { timer = seconds }
                     }
                 }
@@ -551,7 +553,8 @@ struct LiveCameraView: View {
                     }
                 }
                 .disabled(model.frame == nil || model.capturing || reviewing || videoBusy)
-                .accessibilityLabel(videoMode ? (model.recording ? "Detener video" : "Grabar video") : "Tomar foto")
+                .accessibilityLabel(videoMode ? (model.recording ? "Detener video" : "Grabar video") :
+                    (countdown != nil ? "Cancelar temporizador" : "Tomar foto"))
                 Spacer()
                 Button {
                     cancelCountdown()
@@ -646,19 +649,16 @@ struct LiveCameraView: View {
     private func startCapture() {
         guard countdown == nil, !model.capturing, !reviewing else { return }
         captureRecipe = recipe
-        guard timer > 0 else { model.capture(burst: burstEnabled); return }
         let duration = timer
+        let burst = burstEnabled
+        guard duration > 0 else { model.capture(burst: burst); return }
         countdown = duration
         countdownTask = Task { @MainActor in
-            for remaining in stride(from: duration, through: 1, by: -1) {
-                guard !Task.isCancelled else { return }
-                countdown = remaining
-                try? await Task.sleep(for: .seconds(1))
-            }
-            guard !Task.isCancelled else { return }
+            let ready = await CameraCountdown.run(seconds: duration) { countdown = $0 }
+            guard ready, !Task.isCancelled else { return }
             countdown = nil
             countdownTask = nil
-            model.capture(burst: burstEnabled)
+            model.capture(burst: burst)
         }
     }
 

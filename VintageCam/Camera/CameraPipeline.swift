@@ -33,6 +33,7 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     var onGuidance: (@Sendable (CompositionHint?) -> Void)?
     private var position: AVCaptureDevice.Position = .back
     var onFrame: (@Sendable (CGImage) -> Void)?
+    var onFlashResolved: (@Sendable (Bool) -> Void)?
     var onCapture: (@Sendable (Result<[Data], Error>) -> Void)?
     var onFaceLight: (@Sendable (Bool) -> Void)?
     private let lightAnalyzer = FaceLightAnalyzer()
@@ -222,7 +223,8 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     func exposure(_ bias: Float) {
         queue.async {
             guard let device = self.input?.device else { return }
-            let value = min(device.maxExposureTargetBias, max(device.minExposureTargetBias, bias))
+            let value = CameraCapturePolicy.exposure(bias, minimum: device.minExposureTargetBias,
+                                                     maximum: device.maxExposureTargetBias)
             do {
                 try device.lockForConfiguration()
                 device.setExposureTargetBias(value, completionHandler: nil)
@@ -250,8 +252,7 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         queue.async {
             guard let device = self.input?.device else { return }
             // Video buffers are rotated 90° for portrait display and mirrored for the front camera.
-            let x = self.position == .front ? 1 - point.x : point.x
-            let sensor = CGPoint(x: min(1, max(0, point.y)), y: min(1, max(0, 1-x)))
+            let sensor = CameraCapturePolicy.sensorPoint(point, front: self.position == .front)
             do {
                 try device.lockForConfiguration()
                 self.focusLocked = false
@@ -500,9 +501,9 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         let codec: AVVideoCodecType = photos.availablePhotoCodecTypes.contains(.hevc) ? .hevc : .jpeg
         let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: codec])
         settings.photoQualityPrioritization = burstActive ? .balanced : .quality
-        let requested = (night || burstActive) ? AVCaptureDevice.FlashMode.off : flash.mode
-        if photos.supportedFlashModes.contains(requested) { settings.flashMode = requested }
-        else { settings.flashMode = .off }
+        let supported = CameraFlash.allCases.filter { photos.supportedFlashModes.contains($0.mode) }
+        settings.flashMode = CameraCapturePolicy.flash(flash, night: night, burst: burstActive,
+                                                      supported: supported).mode
         photos.capturePhoto(with: settings, delegate: self)
     }
 
@@ -572,7 +573,9 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto,
                      error: Error?) {
         let data = photo.fileDataRepresentation()
+        let flashUsed = photo.resolvedSettings.isFlashEnabled
         queue.async {
+            self.onFlashResolved?(flashUsed)
             guard self.burstRemaining > 0 else { return }
             if error == nil, let data { self.burstFrames.append(data) }
             self.burstRemaining -= 1

@@ -4,7 +4,7 @@ import subprocess
 import tempfile
 
 source = (Path(__file__).resolve().parents[1] / "VintageCam/Camera/CameraTypes.swift").read_text()
-rules = source[source.index("enum ZoomQuality:"):source.index("struct CaptureCapabilities:")]
+rules = source[source.index("enum ZoomQuality:"):source.index("enum CameraCapturePolicy {")]
 checks = """
 let info = ZoomQualityInfo(native: [0.5, 1, 2, 5], upscale: 2)
 precondition(info.quality(at: 0.5) == .native)

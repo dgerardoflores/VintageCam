@@ -57,6 +57,41 @@ enum CameraZoomPolicy {
     }
 }
 
+enum CameraCapturePolicy {
+    static func flash(_ requested: CameraFlash, night: Bool, burst: Bool,
+                      supported: [CameraFlash]) -> CameraFlash {
+        guard !night, !burst, supported.contains(requested) else { return .off }
+        return requested
+    }
+
+    static func sensorPoint(_ point: CGPoint, front: Bool) -> CGPoint {
+        func unit(_ value: CGFloat) -> CGFloat { value.isFinite ? min(1, max(0, value)) : 0.5 }
+        let x = unit(point.x)
+        return CGPoint(x: unit(point.y), y: unit(1 - (front ? 1 - x : x)))
+    }
+
+    static func exposure(_ value: Float, minimum: Float, maximum: Float) -> Float {
+        guard minimum <= maximum else { return 0 }
+        return min(maximum, max(minimum, value.isFinite ? value : 0))
+    }
+}
+
+enum CameraCountdown {
+    static let choices = [0, 3, 10]
+
+    @MainActor static func run(seconds: Int, tick: (Int) -> Void,
+                               sleep: () async throws -> Void = { try await Task.sleep(for: .seconds(1)) }) async -> Bool {
+        guard choices.contains(seconds), !Task.isCancelled else { return false }
+        if seconds == 0 { return true }
+        for remaining in stride(from: seconds, through: 1, by: -1) {
+            guard !Task.isCancelled else { return false }
+            tick(remaining)
+            do { try await sleep() } catch { return false }
+        }
+        return !Task.isCancelled
+    }
+}
+
 struct CaptureCapabilities: Sendable {
     var heif = false
     var flash: [CameraFlash] = [.off]
