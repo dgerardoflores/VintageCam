@@ -4,6 +4,8 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 import MediaPlayer
+import PhotosUI
+import ImageIO
 
 private enum CameraTool: String, CaseIterable, Identifiable {
     case flash = "Flash", exposure = "Exposición", timer = "Temporizador"
@@ -44,6 +46,8 @@ struct LiveCameraView: View {
     @State private var showAssistantSettings = false
     @State private var showZoomHelp = false
     @State private var toolsOpen = false
+    @State private var librarySelection: PhotosPickerItem?
+    @State private var recentThumbnail: UIImage?
     @State private var selectedTool: CameraTool = .flash
     @State private var videoMode = false
     @State private var pinchStart: CGFloat?
@@ -97,7 +101,7 @@ struct LiveCameraView: View {
                         .padding(.horizontal, 12)
                     let aspect = recipe.crop.ratio.aspect ?? (3.0 / 4)
                     let previewHeight = min(geometry.size.width / aspect,
-                                            max(0, geometry.size.height - 48 - 164))
+                                            max(0, geometry.size.height - 48 - 122))
                     let previewWidth = min(geometry.size.width, previewHeight * aspect)
                     Group {
                         if let frame = model.frame {
@@ -121,14 +125,17 @@ struct LiveCameraView: View {
                     .frame(width: previewWidth, height: previewHeight)
                     .clipped()
                     .overlay(alignment: .bottom) {
-                        if toolsOpen && model.frame != nil {
-                            cameraTools
+                        if model.frame != nil {
+                            if toolsOpen { cameraTools }
+                            else if focusPoint == nil && !model.locked {
+                                zoomControls.padding(.bottom, 14)
+                            }
                         }
                     }
                     .frame(width: geometry.size.width)
                     Spacer(minLength: 0)
                     cameraDock
-                        .frame(height: 164)
+                        .frame(height: 122)
                         .padding(.horizontal, 16)
                 }
             }
@@ -246,6 +253,21 @@ struct LiveCameraView: View {
         .onChange(of: model.capabilities.lowLightBoost) { _, available in
             if !available && night { night = false }
         }
+        .onChange(of: librarySelection) { _, item in
+            guard let item else { return }
+            Task { @MainActor in
+                defer { librarySelection = nil }
+                do {
+                    guard let data = try await item.loadTransferable(type: Data.self) else {
+                        captureError = "No se pudo abrir la foto seleccionada."
+                        return
+                    }
+                    updateRecentThumbnail(data)
+                    onPhoto(data, recipe)
+                    dismiss()
+                } catch { captureError = error.localizedDescription }
+            }
+        }
         .onChange(of: videoMode) { _, enabled in
             toolsOpen = false
             model.setVideoZoomLimit(enabled)
@@ -266,6 +288,9 @@ struct LiveCameraView: View {
             model.setGuide(enabled: guideEnabled, zoomSuggestions: zoomSuggestions)
         }
         .task {
+            if let url = recentThumbnailURL, let data = try? Data(contentsOf: url) {
+                recentThumbnail = UIImage(data: data)
+            }
             model.setLightEnabled(lightEnabled)
             model.setSharpnessEnabled(sharpnessEnabled)
             model.setGuide(enabled: guideEnabled, zoomSuggestions: zoomSuggestions)
@@ -297,23 +322,6 @@ struct LiveCameraView: View {
 
     private var cameraToolbar: some View {
         HStack {
-            Button {
-                if previous != nil { confirmClose = true } else { dismiss() }
-            } label: {
-                Image(systemName: "xmark").frame(width: 44, height: 44)
-            }
-            .accessibilityLabel("Cerrar cámara")
-            Spacer()
-            Button {
-                toolsOpen.toggle()
-            } label: {
-                Image(systemName: toolsOpen ? "chevron.down" : "chevron.up")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(toolsOpen ? Color.yellow : Color.white)
-                    .frame(width: 60, height: 44)
-            }
-            .accessibilityLabel(toolsOpen ? "Ocultar controles" : "Mostrar controles")
-            Spacer()
             Menu {
                 ForEach(model.capabilities.flash, id: \.self) { value in
                     Button {
@@ -325,10 +333,29 @@ struct LiveCameraView: View {
                     }
                 }
             } label: {
-                Image(systemName: flash.symbol).frame(width: 44, height: 44)
+                Image(systemName: flash.symbol)
+                    .foregroundStyle(flash == .on ? Color.yellow : Color.white)
+                    .frame(width: 44, height: 44)
             }
             .disabled(videoMode || model.capabilities.flash.count < 2)
             .accessibilityLabel("Flash: \(flash.title)")
+            Spacer()
+            Button {
+                toolsOpen.toggle()
+            } label: {
+                Image(systemName: toolsOpen ? "chevron.down" : "chevron.up")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(toolsOpen ? Color.yellow : Color.white)
+                    .frame(width: 60, height: 44)
+            }
+            .accessibilityLabel(toolsOpen ? "Ocultar controles" : "Mostrar controles")
+            Spacer()
+            Button {
+                if previous != nil { confirmClose = true } else { dismiss() }
+            } label: {
+                Image(systemName: "xmark").frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("Cerrar cámara")
         }
         .disabled(model.recording || videoBusy || countdown != nil)
     }
@@ -467,11 +494,13 @@ struct LiveCameraView: View {
 
     private var cameraDock: some View {
         VStack(spacing: 0) {
-            zoomControls
-                .frame(height: 42)
-            HStack(spacing: 24) {
-                modeButton("Foto", selected: !videoMode) { videoMode = false }
-                modeButton("Video", selected: videoMode) { videoMode = true }
+            ZStack {
+                if videoMode {
+                    modeButton("Foto", selected: false) { videoMode = false }.offset(x: 76)
+                } else {
+                    modeButton("Video", selected: false) { videoMode = true }.offset(x: -76)
+                }
+                modeButton(videoMode ? "Video" : "Foto", selected: true) { toolsOpen.toggle() }
             }
             .frame(height: 34)
             .gesture(DragGesture(minimumDistance: 20).onEnded { value in
@@ -484,13 +513,23 @@ struct LiveCameraView: View {
                 }
             })
             HStack {
-                Button { selectedTool = .filters; toolsOpen = true } label: {
-                    Image(systemName: "camera.filters")
-                        .font(.system(size: 25))
-                        .frame(width: 52, height: 60)
+                PhotosPicker(selection: $librarySelection, matching: .images) {
+                    Group {
+                        if let recentThumbnail {
+                            Image(uiImage: recentThumbnail).resizable().scaledToFill()
+                        } else {
+                            Image(systemName: "photo.on.rectangle")
+                                .font(.system(size: 20))
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .background(.white.opacity(0.14))
+                        }
+                    }
+                    .frame(width: 44, height: 44)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .frame(width: 52, height: 60)
                 }
                 .disabled(model.recording || videoBusy || countdown != nil)
-                .accessibilityLabel("Filtros y formato")
+                .accessibilityLabel("Abrir fototeca")
                 Spacer()
                 Button {
                     toolsOpen = false
@@ -520,7 +559,9 @@ struct LiveCameraView: View {
                     model.switchCamera()
                 } label: {
                     Image(systemName: "arrow.triangle.2.circlepath.camera")
-                        .font(.system(size: 25))
+                        .font(.system(size: 22, weight: .semibold))
+                        .frame(width: 44, height: 44)
+                        .background(.white.opacity(0.14), in: Circle())
                         .frame(width: 52, height: 60)
                 }
                 .disabled(model.recording || videoBusy || countdown != nil)
@@ -534,8 +575,8 @@ struct LiveCameraView: View {
     private func modeButton(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title.uppercased())
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(selected ? .yellow : .white.opacity(0.7))
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(selected ? .yellow : .white.opacity(0.8))
                 .frame(minWidth: 60, minHeight: 32)
         }
         .disabled(model.recording || videoBusy || countdown != nil)
@@ -621,10 +662,30 @@ struct LiveCameraView: View {
         }
     }
 
+    private var recentThumbnailURL: URL? {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("VintageCamRecentCapture.jpg")
+    }
+
+    private func updateRecentThumbnail(_ data: Data) {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 160
+              ] as CFDictionary) else { return }
+        let thumbnail = UIImage(cgImage: image)
+        recentThumbnail = thumbnail
+        if let url = recentThumbnailURL, let bytes = thumbnail.jpegData(compressionQuality: 0.75) {
+            try? bytes.write(to: url, options: .atomic)
+        }
+    }
+
     private func accept(_ photo: PendingSharpnessPhoto) {
         review = nil
         reviewChoices = []
         previous = nil
+        updateRecentThumbnail(photo.data)
         onPhoto(photo.data, photo.recipe)
         dismiss()
     }
@@ -668,35 +729,41 @@ struct LiveCameraView: View {
     }
 
     private var zoomControls: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             ForEach(model.zoomChoices, id: \.self) { value in
                 let selected = abs(model.zoom - value) < 0.05
                 Button { model.setZoom(value) } label: {
-                    Text(ZoomFormatting.label(value))
-                        .font(.caption.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(selected ? .black : .white)
-                        .frame(width: selected ? 38 : 34, height: selected ? 38 : 34)
-                        .background(selected ? Color.yellow : Color.white.opacity(0.12), in: Circle())
+                    Text(selected ? ZoomFormatting.label(value) : ZoomFormatting.label(value).replacingOccurrences(of: "×", with: ""))
+                        .font(.system(size: selected ? 13 : 12, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(selected ? Color.yellow : Color.white)
+                        .frame(width: selected ? 40 : 32, height: selected ? 40 : 32)
+                        .background(.black.opacity(0.55), in: Circle())
                 }
-                .accessibilityLabel("Zoom \(ZoomFormatting.label(value)), \(model.zoomQuality.quality(at: value).title)")
+                .accessibilityLabel("Zoom \(ZoomFormatting.label(value))")
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
             if !model.zoomChoices.contains(where: { abs($0-model.zoom) < 0.05 }) {
                 Text(ZoomFormatting.label(model.zoom))
-                    .font(.caption.weight(.semibold).monospacedDigit())
+                    .font(.system(size: 13, weight: .semibold).monospacedDigit())
                     .foregroundStyle(.yellow)
+                    .padding(8)
+                    .background(.black.opacity(0.55), in: Capsule())
             }
-            Button { showZoomHelp = true } label: {
-                Image(systemName: model.zoomQuality.quality(at: model.zoom).symbol)
-                    .font(.caption)
-                    .foregroundStyle(model.zoomQuality.quality(at: model.zoom) == .digital ? Color.orange : .white.opacity(0.6))
+            if model.zoomQuality.quality(at: model.zoom) == .digital {
+                Button { showZoomHelp = true } label: {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.yellow)
+                        .padding(8)
+                        .background(.black.opacity(0.55), in: Circle())
+                }
+                .accessibilityLabel("Posible pérdida de detalle al ampliar")
             }
-            .accessibilityLabel("Calidad del zoom")
         }
-        .alert("Calidad del zoom", isPresented: $showZoomHelp) {
+        .alert("Zoom digital", isPresented: $showZoomHelp) {
             Button("Entendido", role: .cancel) {}
         } message: {
-            Text("El aumento digital puede perder detalle. La lente depende de la luz y del dispositivo.")
+            Text("El aumento digital puede reducir el detalle de la imagen.")
         }
     }
 
