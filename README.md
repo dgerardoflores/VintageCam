@@ -1,8 +1,10 @@
 # VintageCam
 
+Native iOS and Android camera and photo editor with analog film-inspired styles. Image processing runs on the device.
+
 Editor y cámara fotográfica nativos para iOS y Android, con estilos inspirados en película analógica. El procesamiento de imágenes se realiza en el dispositivo.
 
-## Plataformas
+## Platforms / Plataformas
 
 | iOS | Android |
 | --- | --- |
@@ -12,7 +14,7 @@ Editor y cámara fotográfica nativos para iOS y Android, con estilos inspirados
 
 Consulta la [matriz de homologación](docs/platform-parity.md) para conocer funciones compartidas y límites por plataforma.
 
-## Inicio rápido
+## Quick Start / Inicio rápido
 
 ### iOS
 
@@ -36,13 +38,13 @@ cd android
 
 El APK de depuración queda en `android/app/build/outputs/apk/debug/`.
 
-## Uso
+## Usage / Uso
 
 Selecciona una foto o abre la cámara. Elige un estilo, ajusta su intensidad y guarda una copia. En iOS puedes importar ajustes compatibles de Lightroom desde archivos XMP o imágenes con XMP incrustado. La conversión es parcial y los ajustes locales de Lightroom pueden quedar fuera.
 
 Los estilos son interpretaciones digitales. La fidelidad depende de la foto y de la iluminación. La exportación puede tener límites de resolución, formato y metadatos según la plataforma.
 
-## Estructura
+## Project Structure / Estructura
 
 ```text
 VintageCam/          Código y recursos iOS
@@ -54,7 +56,7 @@ tools/               Calibración y pruebas auxiliares
 THIRD_PARTY_LICENSES/ Avisos y licencias de terceros
 ```
 
-## Verificación
+## Verification / Verificación
 
 Desde la raíz en macOS
 
@@ -67,7 +69,7 @@ python3 tools/test_capture_assistance.py
 
 Consulta [desarrollo](docs/development.md) para pruebas adicionales y preparación de modelos. La evaluación visual en dispositivos físicos sigue siendo necesaria.
 
-## Documentación
+## Documentation / Documentación
 
 - [Índice de documentación](docs/README.md)
 - [Homologación iOS y Android](docs/platform-parity.md)
