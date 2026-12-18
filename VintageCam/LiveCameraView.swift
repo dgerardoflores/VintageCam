@@ -5,6 +5,22 @@ import UIKit
 import UniformTypeIdentifiers
 import MediaPlayer
 
+private enum CameraTool: String, CaseIterable, Identifiable {
+    case flash = "Flash", exposure = "Exposición", timer = "Temporizador"
+    case format = "Formato", filters = "Filtros", more = "Más"
+    var id: Self { self }
+    var symbol: String {
+        switch self {
+        case .flash: return "bolt"
+        case .exposure: return "plus.forwardslash.minus"
+        case .timer: return "timer"
+        case .format: return "aspectratio"
+        case .filters: return "camera.filters"
+        case .more: return "ellipsis.circle"
+        }
+    }
+}
+
 private struct PendingSharpnessPhoto: Identifiable {
     let id = UUID()
     let data: Data
@@ -27,7 +43,8 @@ struct LiveCameraView: View {
     @AppStorage("compositionZoomSuggestions") private var zoomSuggestions = true
     @State private var showAssistantSettings = false
     @State private var showZoomHelp = false
-    @State private var showFilters = false
+    @State private var toolsOpen = false
+    @State private var selectedTool: CameraTool = .flash
     @State private var videoMode = false
     @State private var pinchStart: CGFloat?
     @State private var focusPoint: CGPoint?
@@ -103,6 +120,11 @@ struct LiveCameraView: View {
                     }
                     .frame(width: previewWidth, height: previewHeight)
                     .clipped()
+                    .overlay(alignment: .bottom) {
+                        if toolsOpen && model.frame != nil {
+                            cameraTools
+                        }
+                    }
                     .frame(width: geometry.size.width)
                     Spacer(minLength: 0)
                     cameraDock
@@ -224,14 +246,17 @@ struct LiveCameraView: View {
         .onChange(of: model.capabilities.lowLightBoost) { _, available in
             if !available && night { night = false }
         }
-        .onChange(of: videoMode) { _, enabled in model.setVideoZoomLimit(enabled) }
+        .onChange(of: videoMode) { _, enabled in
+            toolsOpen = false
+            model.setVideoZoomLimit(enabled)
+        }
         .onChange(of: flash) { _, _ in model.captureOptions(flash: flash, night: night) }
         .onChange(of: night) { _, enabled in
             if enabled { flash = .off }
             model.captureOptions(flash: flash, night: enabled)
         }
         .sheet(isPresented: $showAssistantSettings) { CameraAssistantSettingsView() }
-        .sheet(isPresented: $showFilters) { cameraFilterPanel }
+
         .onChange(of: lightEnabled) { _, enabled in model.setLightEnabled(enabled) }
         .onChange(of: sharpnessEnabled) { _, enabled in model.setSharpnessEnabled(enabled) }
         .onChange(of: guideEnabled) { _, _ in
@@ -271,13 +296,23 @@ struct LiveCameraView: View {
     }
 
     private var cameraToolbar: some View {
-        HStack(spacing: 8) {
+        HStack {
             Button {
                 if previous != nil { confirmClose = true } else { dismiss() }
             } label: {
                 Image(systemName: "xmark").frame(width: 44, height: 44)
             }
             .accessibilityLabel("Cerrar cámara")
+            Spacer()
+            Button {
+                toolsOpen.toggle()
+            } label: {
+                Image(systemName: toolsOpen ? "chevron.down" : "chevron.up")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(toolsOpen ? Color.yellow : Color.white)
+                    .frame(width: 60, height: 44)
+            }
+            .accessibilityLabel(toolsOpen ? "Ocultar controles" : "Mostrar controles")
             Spacer()
             Menu {
                 ForEach(model.capabilities.flash, id: \.self) { value in
@@ -292,45 +327,142 @@ struct LiveCameraView: View {
             } label: {
                 Image(systemName: flash.symbol).frame(width: 44, height: 44)
             }
-            .disabled(model.capabilities.flash.count < 2 || videoMode)
+            .disabled(videoMode || model.capabilities.flash.count < 2)
             .accessibilityLabel("Flash: \(flash.title)")
-            Menu {
-                ForEach([0, 3, 10], id: \.self) { seconds in
-                    Button {
-                        timer = seconds
-                    } label: {
-                        if timer == seconds { Label(seconds == 0 ? "Apagado" : "\(seconds) segundos", systemImage: "checkmark") }
-                        else { Text(seconds == 0 ? "Apagado" : "\(seconds) segundos") }
+        }
+        .disabled(model.recording || videoBusy || countdown != nil)
+    }
+
+    private var cameraTools: some View {
+        VStack(spacing: 8) {
+            toolDetails
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal) {
+                    HStack(spacing: 14) {
+                        ForEach(CameraTool.allCases) { tool in
+                            Button {
+                                selectedTool = tool
+                            } label: {
+                                VStack(spacing: 3) {
+                                    Image(systemName: tool.symbol)
+                                        .font(.system(size: 19, weight: .medium))
+                                        .foregroundStyle(selectedTool == tool ? Color.black : Color.white)
+                                        .frame(width: 42, height: 36)
+                                        .background(selectedTool == tool ? Color.yellow : Color.white.opacity(0.12), in: Capsule())
+                                    Text(tool.rawValue).font(.caption2)
+                                        .foregroundStyle(selectedTool == tool ? Color.yellow : Color.white)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .id(tool)
+                            .accessibilityAddTraits(selectedTool == tool ? .isSelected : [])
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                }
+                .scrollIndicators(.hidden)
+                .onAppear { proxy.scrollTo(selectedTool, anchor: .center) }
+                .onChange(of: selectedTool) { _, tool in
+                    withAnimation(.easeInOut(duration: 0.2)) { proxy.scrollTo(tool, anchor: .center) }
+                }
+            }
+        }
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity)
+        .background(.black.opacity(0.86))
+    }
+
+    @ViewBuilder private var toolDetails: some View {
+        switch selectedTool {
+        case .flash:
+            if videoMode {
+                Text("Flash disponible en Foto").font(.caption).foregroundStyle(.secondary)
+            } else {
+                HStack {
+                    ForEach(model.capabilities.flash, id: \.self) { value in
+                        toolChoice(value.title, selected: flash == value) {
+                            flash = value
+                            if value != .off { night = false }
+                        }
                     }
                 }
-            } label: {
-                Image(systemName: "timer").frame(width: 44, height: 44)
-                    .foregroundStyle(timer == 0 ? .white : .yellow)
             }
-            .disabled(videoMode)
-            .accessibilityLabel("Temporizador")
-            Menu {
-                Button { gridEnabled.toggle() } label: {
-                    Label(gridEnabled ? "Ocultar cuadrícula" : "Mostrar cuadrícula", systemImage: "grid")
+        case .exposure:
+            if model.capabilities.maxBias > model.capabilities.minBias {
+                HStack {
+                    Image(systemName: "sun.min")
+                    Slider(value: Binding(get: { bias }, set: {
+                        bias = $0
+                        model.exposure(Float($0))
+                    }), in: Double(model.capabilities.minBias)...Double(model.capabilities.maxBias))
+                    .tint(.yellow)
+                    .accessibilityLabel("Compensación de exposición")
+                    Text(String(format: "%+.1f EV", bias)).font(.caption.monospacedDigit())
+                    Button("Restablecer") { bias = 0; model.exposure(0) }
+                        .font(.caption)
                 }
-                Button { levelEnabled.toggle() } label: {
-                    Label(levelEnabled ? "Ocultar nivel" : "Mostrar nivel", systemImage: "gyroscope")
+                .padding(.horizontal, 12)
+            } else { Text("Exposición no disponible").font(.caption) }
+        case .timer:
+            if videoMode { Text("Temporizador disponible en Foto").font(.caption) }
+            else {
+                HStack {
+                    ForEach([0, 3, 10], id: \.self) { seconds in
+                        toolChoice(seconds == 0 ? "Apagado" : "\(seconds)s", selected: timer == seconds) { timer = seconds }
+                    }
                 }
-                Button { night.toggle() } label: {
-                    Label(night ? "Desactivar noche" : "Activar noche", systemImage: "moon.stars")
-                }
-                Button { burstEnabled.toggle() } label: {
-                    Label(burstEnabled ? "Desactivar ráfaga" : "Activar ráfaga", systemImage: "square.stack")
-                }
-                Button { showAssistantSettings = true } label: {
-                    Label("Asistente de cámara", systemImage: "slider.horizontal.3")
-                }
-            } label: {
-                Image(systemName: "ellipsis.circle").frame(width: 44, height: 44)
             }
-            .accessibilityLabel("Controles de cámara")
+        case .format:
+            HStack {
+                ForEach(SocialRatio.allCases) { ratio in
+                    toolChoice(ratio.title, selected: recipe.crop.ratio == ratio) { recipe.crop.ratio = ratio }
+                }
+            }
+        case .filters:
+            VStack {
+                ScrollView(.horizontal) {
+                    HStack {
+                        ForEach(PhotoStyle.allCases) { style in
+                            toolChoice(style.name, selected: recipe.lightroom == nil && recipe.style == style) {
+                                recipe.lightroom = nil
+                                recipe.style = style
+                            }
+                        }
+                    }.padding(.horizontal, 12)
+                }.scrollIndicators(.hidden)
+                HStack {
+                    Text("Intensidad").font(.caption)
+                    Slider(value: $recipe.intensity, in: 0...1).tint(.yellow)
+                    Text("\(Int(recipe.intensity * 100))%").font(.caption.monospacedDigit())
+                }.padding(.horizontal, 12)
+            }
+        case .more:
+            HStack {
+                Menu {
+                    Toggle("Cuadrícula", isOn: $gridEnabled)
+                    Toggle("Nivel", isOn: $levelEnabled)
+                    Toggle("Modo nocturno", isOn: $night).disabled(!model.capabilities.lowLightBoost)
+                    Toggle("Ráfaga inteligente", isOn: $burstEnabled)
+                    Button { toolsOpen = false; showAssistantSettings = true } label: {
+                        Label("Asistente de cámara", systemImage: "slider.horizontal.3")
+                    }
+                } label: {
+                    Label("Ajustes de cámara", systemImage: "slider.horizontal.3")
+                        .font(.subheadline.weight(.medium))
+                }
+            }
         }
-        .disabled(model.recording || videoBusy)
+    }
+
+    private func toolChoice(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).font(.caption.weight(.semibold))
+                .padding(.horizontal, 10).frame(minHeight: 30)
+                .foregroundStyle(selected ? Color.black : Color.white)
+                .background(selected ? Color.yellow : Color.white.opacity(0.12), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var cameraDock: some View {
@@ -345,11 +477,14 @@ struct LiveCameraView: View {
             .gesture(DragGesture(minimumDistance: 20).onEnded { value in
                 guard !model.recording, !videoBusy else { return }
                 if abs(value.translation.width) > abs(value.translation.height) {
+                    toolsOpen = false
                     videoMode = value.translation.width < 0
+                } else if abs(value.translation.height) > 30 {
+                    toolsOpen = value.translation.height < 0
                 }
             })
             HStack {
-                Button { showFilters = true } label: {
+                Button { selectedTool = .filters; toolsOpen = true } label: {
                     Image(systemName: "camera.filters")
                         .font(.system(size: 25))
                         .frame(width: 52, height: 60)
@@ -358,6 +493,7 @@ struct LiveCameraView: View {
                 .accessibilityLabel("Filtros y formato")
                 Spacer()
                 Button {
+                    toolsOpen = false
                     if videoMode {
                         if model.recording { videoBusy = true; model.stopVideo() }
                         else { showVideoModes = true }
@@ -404,56 +540,6 @@ struct LiveCameraView: View {
         }
         .disabled(model.recording || videoBusy || countdown != nil)
         .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    private var cameraFilterPanel: some View {
-        NavigationStack {
-            VStack(alignment: .leading, spacing: 16) {
-                ScrollView(.horizontal) {
-                    HStack(spacing: 8) {
-                        ForEach(PhotoStyle.allCases) { style in
-                            Button {
-                                recipe.lightroom = nil
-                                recipe.style = style
-                            } label: {
-                                Text(style.name)
-                                    .font(.subheadline.weight(.medium))
-                                    .padding(.horizontal, 14).frame(height: 40)
-                                    .background(recipe.lightroom == nil && recipe.style == style
-                                                ? Color.yellow : Color.white.opacity(0.12), in: Capsule())
-                                    .foregroundStyle(recipe.lightroom == nil && recipe.style == style ? Color.black : Color.white)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityAddTraits(recipe.lightroom == nil && recipe.style == style ? .isSelected : [])
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                }
-                .scrollIndicators(.hidden)
-                HStack {
-                    Text("Intensidad").font(.subheadline)
-                    Slider(value: $recipe.intensity, in: 0...1)
-                        .tint(.yellow)
-                    Text("\(Int(recipe.intensity * 100))%").font(.caption.monospacedDigit())
-                }
-                .padding(.horizontal, 16)
-                Picker("Formato", selection: $recipe.crop.ratio) {
-                    ForEach(SocialRatio.allCases) { ratio in Text(ratio.title).tag(ratio) }
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 16)
-                Spacer(minLength: 0)
-            }
-            .padding(.top, 8)
-            .navigationTitle("Filtros y formato")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Listo") { showFilters = false } }
-            }
-        }
-        .preferredColorScheme(.dark)
-        .presentationDetents([.height(230), .medium])
-        .presentationDragIndicator(.visible)
     }
 
     private func beginVideo(_ mode: VideoAudioMode, music: URL?) {
