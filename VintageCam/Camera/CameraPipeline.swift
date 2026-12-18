@@ -46,6 +46,7 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     var onZoom: (@Sendable (CGFloat, CGFloat, CGFloat, [CGFloat]) -> Void)?
     var onZoomQuality: (@Sendable (ZoomQualityInfo) -> Void)?
     private var lastZoomQuality: ZoomQualityInfo?
+    private var videoZoomLimit = false
     private var lastQualityCheck: CFTimeInterval = 0
     var onCapabilities: (@Sendable (CaptureCapabilities) -> Void)?
     var onLock: (@Sendable (Bool) -> Void)?
@@ -75,13 +76,36 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         }
     }
 
+    private func maximumZoom(_ device: AVCaptureDevice) -> CGFloat {
+        let multiplier = zoomMultiplier(device)
+        return max(device.minAvailableVideoZoomFactor * multiplier,
+                   CameraZoomPolicy.maximum(hardware: device.maxAvailableVideoZoomFactor * multiplier,
+                                            video: videoZoomLimit))
+    }
+
+    func setVideoZoomLimit(_ enabled: Bool) {
+        queue.async {
+            self.videoZoomLimit = enabled
+            guard let device = self.input?.device else { return }
+            let limit = self.maximumZoom(device) / self.zoomMultiplier(device)
+            if device.videoZoomFactor > limit {
+                do {
+                    try device.lockForConfiguration()
+                    device.videoZoomFactor = limit
+                    device.unlockForConfiguration()
+                } catch { self.onError?("No se pudo limitar el zoom.") }
+            }
+            self.publishZoom(device)
+        }
+    }
+
     private func zoomChoices(_ device: AVCaptureDevice) -> [CGFloat] {
         let multiplier = zoomMultiplier(device)
         let minimum = device.minAvailableVideoZoomFactor * multiplier
-        let maximum = device.maxAvailableVideoZoomFactor * multiplier
+        let maximum = maximumZoom(device)
         let switches = device.virtualDeviceSwitchOverVideoZoomFactors.map { CGFloat(truncating: $0) * multiplier }
         let secondary = device.activeFormat.secondaryNativeResolutionZoomFactors.map { $0 * multiplier }
-        let choices = ([0.5, 1, 2, 3, 5] as [CGFloat] + switches + secondary)
+        let choices = ([multiplier, 1] + switches + secondary)
             .filter { $0 >= minimum - 0.001 && $0 <= maximum + 0.001 }
             .sorted()
             .reduce(into: [CGFloat]()) { result, value in
@@ -107,18 +131,19 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         let multiplier = zoomMultiplier(device)
         publishZoomQuality(device)
         onZoom?(device.videoZoomFactor * multiplier, device.minAvailableVideoZoomFactor * multiplier,
-                device.maxAvailableVideoZoomFactor * multiplier, zoomChoices(device))
+                maximumZoom(device), zoomChoices(device))
     }
 
     func zoom(to displayed: CGFloat) {
         queue.async {
-            guard let device = self.input?.device else { return }
+            guard displayed.isFinite, let device = self.input?.device else { return }
             // Let the preview settle after a manual zoom before offering new advice.
             self.guideGeneration += 1
             self.guideResume = CACurrentMediaTime() + 2
             self.onGuidance?(nil)
             let raw = displayed / self.zoomMultiplier(device)
-            let factor = min(device.maxAvailableVideoZoomFactor, max(device.minAvailableVideoZoomFactor, raw))
+            let factor = min(self.maximumZoom(device) / self.zoomMultiplier(device),
+                             max(device.minAvailableVideoZoomFactor, raw))
             do {
                 try device.lockForConfiguration()
                 device.videoZoomFactor = factor
@@ -311,6 +336,8 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
                 self.session.commitConfiguration()
                 configured = true
                 self.recordingMode = mode
+                self.videoZoomLimit = true
+                if let device = self.input?.device { self.publishZoom(device) }
                 self.videoGradeProfile = self.adaptive ? self.profile : .fixed
                 let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension("mov")
                 self.movie.startRecording(to: url, recordingDelegate: self)

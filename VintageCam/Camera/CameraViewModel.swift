@@ -102,7 +102,9 @@ import UIKit
     }
     func stop() { pipeline.stop() }
     func switchCamera() { pipeline.switchCamera() }
+    func setVideoZoomLimit(_ enabled: Bool) { pipeline.setVideoZoomLimit(enabled) }
     func setZoom(_ value: CGFloat) {
+        guard value.isFinite else { return }
         let clamped = min(maxZoom, max(minZoom, value))
         zoom = clamped
         pipeline.zoom(to: clamped)

@@ -224,6 +224,7 @@ struct LiveCameraView: View {
         .onChange(of: model.capabilities.lowLightBoost) { _, available in
             if !available && night { night = false }
         }
+        .onChange(of: videoMode) { _, enabled in model.setVideoZoomLimit(enabled) }
         .onChange(of: flash) { _, _ in model.captureOptions(flash: flash, night: night) }
         .onChange(of: night) { _, enabled in
             if enabled { flash = .off }

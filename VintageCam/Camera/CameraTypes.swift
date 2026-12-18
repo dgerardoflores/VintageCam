@@ -50,6 +50,13 @@ struct ZoomQualityInfo: Equatable, Sendable {
     }
 }
 
+/// Displayed zoom limits match the iPhone 16 camera's published digital limits.
+enum CameraZoomPolicy {
+    static func maximum(hardware: CGFloat, video: Bool) -> CGFloat {
+        min(hardware, video ? 6 : 10)
+    }
+}
+
 struct CaptureCapabilities: Sendable {
     var heif = false
     var flash: [CameraFlash] = [.off]
