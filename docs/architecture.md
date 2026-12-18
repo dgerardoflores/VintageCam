@@ -6,7 +6,11 @@
 - `VintageCam/Camera/CameraViewModel.swift` publica el estado de cámara para SwiftUI y coordina las acciones de la vista.
 - `VintageCam/Camera/CameraTypes.swift` contiene los tipos de captura y clasificación del zoom.
 - `VintageCam/Camera/CameraLevelOverlay.swift` presenta el nivel y limita las actualizaciones de movimiento a su periodo visible.
-- `VintageCam/LiveCameraView.swift` conserva la interfaz y sus interacciones.
+- `VintageCam/LiveCameraView.swift` coordina la pantalla, las hojas y el ciclo de vida de captura.
+- `VintageCam/Camera/CameraPreviewView.swift` reúne la vista previa, las superposiciones y los gestos de enfoque y exposición.
+- `VintageCam/Camera/CameraControlsView.swift` contiene la barra, el panel de ajustes y el disparador.
+- `VintageCam/Camera/CameraZoomControls.swift` presenta las opciones e indicaciones de zoom.
+- `VintageCam/Camera/CameraDiagnosticsView.swift` contiene las pruebas de diagnóstico disponibles en compilaciones Debug.
 - `VintageCam/PhotoEditor/PhotoEditorViewModel.swift` mantiene la receta y el historial de edición. La vista conserva por ahora la carga, vista previa y exportación.
 - `VintageCam/Utilities/ZoomFormatting.swift` contiene formato puro compartido por la cámara y la guía.
 
@@ -27,3 +31,9 @@ En iOS, `VintageCam/Filters/` agrupa perfiles y sus identificadores en **Profile
 En Android, el paquete `com.vintagecam.android.filters` separa **profiles**, **color**, **analysis**, **presets** y **rendering**. El renderizador coordina la salida, `FilmLutStore` administra las tablas y sus cachés, y `FilmOptics` calcula textura y halación. La interfaz y la persistencia quedan fuera del motor.
 
 Las herramientas de generación Android leen las definiciones Swift de **Profiles** y la referencia de **Resources**. Los identificadores guardados de los estilos se mantienen estables.
+
+## Depuración de cámara
+
+Para problemas de presentación o gestos, empieza por `CameraPreviewView` y `CameraControlsView`. Para cambios de estado y callbacks, revisa `CameraViewModel`. Para errores de sesión, dispositivos o captura, coloca puntos de interrupción en `CameraPipeline`, que conserva la propiedad de la sesión en su cola.
+
+El diagnóstico Debug se activa con la variable de entorno `VINTAGECAM_CAMERA_TEST=1` en el esquema. Las capturas de diagnóstico se descartan en memoria. Las reglas puras se pueden comprobar con `python3 tools/test_camera_controls.py` y `python3 tools/test_zoom_quality.py`. Las pruebas de hardware requieren un dispositivo con permisos de cámara.

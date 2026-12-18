@@ -7,22 +7,6 @@ import MediaPlayer
 import PhotosUI
 import ImageIO
 
-private enum CameraTool: String, CaseIterable, Identifiable {
-    case flash = "Flash", exposure = "Exposición", timer = "Temporizador"
-    case format = "Formato", filters = "Filtros", more = "Más"
-    var id: Self { self }
-    var symbol: String {
-        switch self {
-        case .flash: return "bolt"
-        case .exposure: return "plus.forwardslash.minus"
-        case .timer: return "timer"
-        case .format: return "aspectratio"
-        case .filters: return "camera.filters"
-        case .more: return "ellipsis.circle"
-        }
-    }
-}
-
 private struct PendingSharpnessPhoto: Identifiable {
     let id = UUID()
     let data: Data
@@ -44,19 +28,12 @@ struct LiveCameraView: View {
     @AppStorage("smartBurstEnabled") private var burstEnabled = false
     @AppStorage("compositionZoomSuggestions") private var zoomSuggestions = true
     @State private var showAssistantSettings = false
-    @State private var showZoomHelp = false
     @State private var toolsOpen = false
     @State private var librarySelection: PhotosPickerItem?
     @State private var recentThumbnail: UIImage?
     @State private var selectedTool: CameraTool = .flash
     @State private var videoMode = false
-    @State private var pinchStart: CGFloat?
-    @State private var focusPoint: CGPoint?
-    @State private var focusTask: Task<Void, Never>?
-    @State private var holdTask: Task<Void, Never>?
     @State private var countdownTask: Task<Void, Never>?
-    @State private var touchStart: CGPoint?
-    @State private var touchBias: Double = 0
     @State private var bias: Double = 0
     @State private var flash: CameraFlash = .auto
     @State private var night = false
@@ -96,7 +73,11 @@ struct LiveCameraView: View {
             ZStack {
                 Color.black.ignoresSafeArea()
                 VStack(spacing: 0) {
-                    cameraToolbar
+                    CameraToolbar(model: model, toolsOpen: $toolsOpen, flash: $flash, night: $night,
+                                  videoMode: videoMode, videoBusy: videoBusy, burstEnabled: burstEnabled,
+                                  countdown: countdown) {
+                        if previous != nil { confirmClose = true } else { dismiss() }
+                    }
                         .frame(height: 48)
                         .padding(.horizontal, 12)
                     let aspect = recipe.crop.ratio.aspect ?? (3.0 / 4)
@@ -105,7 +86,11 @@ struct LiveCameraView: View {
                     let previewWidth = min(geometry.size.width, previewHeight * aspect)
                     Group {
                         if let frame = model.frame {
-                            cameraPreview(frame)
+                            CameraPreviewView(frame: frame, model: model, gridEnabled: gridEnabled,
+                                levelEnabled: levelEnabled, guideEnabled: guideEnabled,
+                                zoomSuggestions: zoomSuggestions, lightEnabled: lightEnabled,
+                                showZoom: !toolsOpen, bias: $bias,
+                                onPrevious: previous == nil ? nil : { if let previous { accept(previous) } })
                         } else {
                             ZStack {
                                 Color.black
@@ -126,15 +111,26 @@ struct LiveCameraView: View {
                     .clipped()
                     .overlay(alignment: .bottom) {
                         if model.frame != nil {
-                            if toolsOpen { cameraTools }
-                            else if focusPoint == nil && !model.locked {
-                                zoomControls.padding(.bottom, 14)
+                            if toolsOpen {
+                                CameraToolsPanel(model: model, selectedTool: $selectedTool, recipe: $recipe,
+                                    flash: $flash, night: $night, timer: $timer, bias: $bias,
+                                    gridEnabled: $gridEnabled, levelEnabled: $levelEnabled,
+                                    burstEnabled: $burstEnabled, videoMode: videoMode, onAssistant: {
+                                        toolsOpen = false
+                                        showAssistantSettings = true
+                                    })
                             }
                         }
                     }
                     .frame(width: geometry.size.width)
                     Spacer(minLength: 0)
-                    cameraDock
+                    CameraDock(model: model, videoMode: $videoMode, toolsOpen: $toolsOpen,
+                        librarySelection: $librarySelection, recentThumbnail: recentThumbnail,
+                        countdown: countdown, videoBusy: videoBusy, reviewing: reviewing,
+                        onCapture: startCapture, onCancelCountdown: cancelCountdown,
+                        onStartVideo: { showVideoModes = true },
+                        onStopVideo: { videoBusy = true; model.stopVideo() },
+                        onSwitchCamera: { cancelCountdown(); bias = 0; model.switchCamera() })
                         .frame(height: 122)
                         .padding(.horizontal, 16)
                 }
@@ -310,280 +306,12 @@ struct LiveCameraView: View {
         }
         .onChange(of: recipe) { _, value in model.update(value, adaptive: adaptive) }
         .onDisappear {
-            focusTask?.cancel()
-            holdTask?.cancel()
             reviewTask?.cancel()
             musicPlayer?.pause()
             if model.recording { model.stopVideo() }
             cancelCountdown()
             model.stop()
         }
-    }
-
-    private var cameraToolbar: some View {
-        HStack {
-            Menu {
-                ForEach(model.capabilities.flash, id: \.self) { value in
-                    Button {
-                        flash = value
-                        if value != .off { night = false }
-                    } label: {
-                        if flash == value { Label(value.title, systemImage: "checkmark") }
-                        else { Text(value.title) }
-                    }
-                }
-            } label: {
-                Image(systemName: (night || burstEnabled ? CameraFlash.off : flash).symbol)
-                    .foregroundStyle(flash == .on && !night && !burstEnabled ? Color.yellow : Color.white)
-                    .frame(width: 44, height: 44)
-            }
-            .disabled(videoMode || burstEnabled || model.capabilities.flash.count < 2)
-            .accessibilityLabel("Flash: \((night || burstEnabled ? CameraFlash.off : flash).title)")
-            Spacer()
-            Button {
-                toolsOpen.toggle()
-            } label: {
-                Image(systemName: toolsOpen ? "chevron.down" : "chevron.up")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(toolsOpen ? Color.yellow : Color.white)
-                    .frame(width: 60, height: 44)
-            }
-            .accessibilityLabel(toolsOpen ? "Ocultar controles" : "Mostrar controles")
-            Spacer()
-            Button {
-                if previous != nil { confirmClose = true } else { dismiss() }
-            } label: {
-                Image(systemName: "xmark").frame(width: 44, height: 44)
-            }
-            .accessibilityLabel("Cerrar cámara")
-        }
-        .disabled(model.recording || videoBusy || countdown != nil)
-    }
-
-    private var cameraTools: some View {
-        VStack(spacing: 8) {
-            toolDetails
-            ScrollViewReader { proxy in
-                ScrollView(.horizontal) {
-                    HStack(spacing: 14) {
-                        ForEach(CameraTool.allCases) { tool in
-                            Button {
-                                selectedTool = tool
-                            } label: {
-                                VStack(spacing: 3) {
-                                    Image(systemName: tool.symbol)
-                                        .font(.system(size: 19, weight: .medium))
-                                        .foregroundStyle(selectedTool == tool ? Color.black : Color.white)
-                                        .frame(width: 42, height: 36)
-                                        .background(selectedTool == tool ? Color.yellow : Color.white.opacity(0.12), in: Capsule())
-                                    Text(tool.rawValue).font(.caption2)
-                                        .foregroundStyle(selectedTool == tool ? Color.yellow : Color.white)
-                                }
-                            }
-                            .buttonStyle(.plain)
-                            .id(tool)
-                            .accessibilityAddTraits(selectedTool == tool ? .isSelected : [])
-                        }
-                    }
-                    .padding(.horizontal, 12)
-                }
-                .scrollIndicators(.hidden)
-                .onAppear { proxy.scrollTo(selectedTool, anchor: .center) }
-                .onChange(of: selectedTool) { _, tool in
-                    withAnimation(.easeInOut(duration: 0.2)) { proxy.scrollTo(tool, anchor: .center) }
-                }
-            }
-        }
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity)
-        .background(.black.opacity(0.86))
-    }
-
-    @ViewBuilder private var toolDetails: some View {
-        switch selectedTool {
-        case .flash:
-            if videoMode {
-                Text("Flash disponible en Foto").font(.caption).foregroundStyle(.secondary)
-            } else if burstEnabled {
-                Text("Desactiva la ráfaga en Más para usar el flash.").font(.caption)
-            } else {
-                HStack {
-                    ForEach(model.capabilities.flash, id: \.self) { value in
-                        toolChoice(value.title, selected: flash == value) {
-                            flash = value
-                            if value != .off { night = false }
-                        }
-                    }
-                }
-            }
-        case .exposure:
-            if model.capabilities.maxBias > model.capabilities.minBias {
-                HStack {
-                    Image(systemName: "sun.min")
-                    Slider(value: Binding(get: { bias }, set: {
-                        bias = $0
-                        model.exposure(Float($0))
-                    }), in: Double(model.capabilities.minBias)...Double(model.capabilities.maxBias))
-                    .tint(.yellow)
-                    .accessibilityLabel("Compensación de exposición")
-                    Text(String(format: "%+.1f EV", bias)).font(.caption.monospacedDigit())
-                    Button("Restablecer") { bias = 0; model.exposure(0) }
-                        .font(.caption)
-                }
-                .padding(.horizontal, 12)
-            } else { Text("Exposición no disponible").font(.caption) }
-        case .timer:
-            if videoMode { Text("Temporizador disponible en Foto").font(.caption) }
-            else {
-                HStack {
-                    ForEach(CameraCountdown.choices, id: \.self) { seconds in
-                        toolChoice(seconds == 0 ? "Apagado" : "\(seconds)s", selected: timer == seconds) { timer = seconds }
-                    }
-                }
-            }
-        case .format:
-            HStack {
-                ForEach(SocialRatio.allCases) { ratio in
-                    toolChoice(ratio.title, selected: recipe.crop.ratio == ratio) { recipe.crop.ratio = ratio }
-                }
-            }
-        case .filters:
-            VStack {
-                ScrollView(.horizontal) {
-                    HStack {
-                        ForEach(PhotoStyle.allCases) { style in
-                            toolChoice(style.name, selected: recipe.lightroom == nil && recipe.style == style) {
-                                recipe.lightroom = nil
-                                recipe.style = style
-                            }
-                        }
-                    }.padding(.horizontal, 12)
-                }.scrollIndicators(.hidden)
-                HStack {
-                    Text("Intensidad").font(.caption)
-                    Slider(value: $recipe.intensity, in: 0...1).tint(.yellow)
-                    Text("\(Int(recipe.intensity * 100))%").font(.caption.monospacedDigit())
-                }.padding(.horizontal, 12)
-            }
-        case .more:
-            HStack {
-                Menu {
-                    Toggle("Cuadrícula", isOn: $gridEnabled)
-                    Toggle("Nivel", isOn: $levelEnabled)
-                    Toggle("Modo nocturno", isOn: $night).disabled(!model.capabilities.lowLightBoost)
-                    Toggle("Ráfaga inteligente", isOn: $burstEnabled)
-                    Button { toolsOpen = false; showAssistantSettings = true } label: {
-                        Label("Asistente de cámara", systemImage: "slider.horizontal.3")
-                    }
-                } label: {
-                    Label("Ajustes de cámara", systemImage: "slider.horizontal.3")
-                        .font(.subheadline.weight(.medium))
-                }
-            }
-        }
-    }
-
-    private func toolChoice(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title).font(.caption.weight(.semibold))
-                .padding(.horizontal, 10).frame(minHeight: 30)
-                .foregroundStyle(selected ? Color.black : Color.white)
-                .background(selected ? Color.yellow : Color.white.opacity(0.12), in: Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    private var cameraDock: some View {
-        VStack(spacing: 0) {
-            ZStack {
-                if videoMode {
-                    modeButton("Foto", selected: false) { videoMode = false }.offset(x: 76)
-                } else {
-                    modeButton("Video", selected: false) { videoMode = true }.offset(x: -76)
-                }
-                modeButton(videoMode ? "Video" : "Foto", selected: true) { toolsOpen.toggle() }
-            }
-            .frame(height: 34)
-            .gesture(DragGesture(minimumDistance: 20).onEnded { value in
-                guard !model.recording, !videoBusy else { return }
-                if abs(value.translation.width) > abs(value.translation.height) {
-                    toolsOpen = false
-                    videoMode = value.translation.width < 0
-                } else if abs(value.translation.height) > 30 {
-                    toolsOpen = value.translation.height < 0
-                }
-            })
-            HStack {
-                PhotosPicker(selection: $librarySelection, matching: .images) {
-                    Group {
-                        if let recentThumbnail {
-                            Image(uiImage: recentThumbnail).resizable().scaledToFill()
-                        } else {
-                            Image(systemName: "photo.on.rectangle")
-                                .font(.system(size: 20))
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .background(.white.opacity(0.14))
-                        }
-                    }
-                    .frame(width: 44, height: 44)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                    .frame(width: 52, height: 60)
-                }
-                .disabled(model.recording || videoBusy || countdown != nil)
-                .accessibilityLabel("Abrir fototeca")
-                Spacer()
-                Button {
-                    toolsOpen = false
-                    if videoMode {
-                        if model.recording { videoBusy = true; model.stopVideo() }
-                        else { showVideoModes = true }
-                    } else if countdown != nil { cancelCountdown() }
-                    else { startCapture() }
-                } label: {
-                    ZStack {
-                        Circle().stroke(.white, lineWidth: 3).frame(width: 66, height: 66)
-                        if videoMode {
-                            if model.recording {
-                                RoundedRectangle(cornerRadius: 5).fill(.red).frame(width: 28, height: 28)
-                            } else { Circle().fill(.red).frame(width: 54, height: 54) }
-                        } else if let countdown { Text("\(countdown)").font(.title.bold()) }
-                        else if model.capturing || reviewing { ProgressView() }
-                        else { Circle().fill(.white).frame(width: 54, height: 54) }
-                    }
-                }
-                .disabled(model.frame == nil || model.capturing || reviewing || videoBusy)
-                .accessibilityLabel(videoMode ? (model.recording ? "Detener video" : "Grabar video") :
-                    (countdown != nil ? "Cancelar temporizador" : "Tomar foto"))
-                Spacer()
-                Button {
-                    cancelCountdown()
-                    bias = 0
-                    model.switchCamera()
-                } label: {
-                    Image(systemName: "arrow.triangle.2.circlepath.camera")
-                        .font(.system(size: 22, weight: .semibold))
-                        .frame(width: 44, height: 44)
-                        .background(.white.opacity(0.14), in: Circle())
-                        .frame(width: 52, height: 60)
-                }
-                .disabled(model.recording || videoBusy || countdown != nil)
-                .accessibilityLabel("Cambiar cámara")
-            }
-            .frame(height: 72)
-        }
-        .disabled(videoBusy || model.recording && !videoMode)
-    }
-
-    private func modeButton(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title.uppercased())
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(selected ? .yellow : .white.opacity(0.8))
-                .frame(minWidth: 60, minHeight: 32)
-        }
-        .disabled(model.recording || videoBusy || countdown != nil)
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func beginVideo(_ mode: VideoAudioMode, music: URL?) {
@@ -728,181 +456,4 @@ struct LiveCameraView: View {
         countdown = nil
     }
 
-    private var zoomControls: some View {
-        HStack(spacing: 4) {
-            ForEach(model.zoomChoices, id: \.self) { value in
-                let selected = abs(model.zoom - value) < 0.05
-                Button { model.setZoom(value) } label: {
-                    Text(selected ? ZoomFormatting.label(value) : ZoomFormatting.label(value).replacingOccurrences(of: "×", with: ""))
-                        .font(.system(size: selected ? 13 : 12, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(selected ? Color.yellow : Color.white)
-                        .frame(width: selected ? 40 : 32, height: selected ? 40 : 32)
-                        .background(.black.opacity(0.55), in: Circle())
-                }
-                .accessibilityLabel("Zoom \(ZoomFormatting.label(value))")
-                .accessibilityAddTraits(selected ? .isSelected : [])
-            }
-            if !model.zoomChoices.contains(where: { abs($0-model.zoom) < 0.05 }) {
-                Text(ZoomFormatting.label(model.zoom))
-                    .font(.system(size: 13, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(.yellow)
-                    .padding(8)
-                    .background(.black.opacity(0.55), in: Capsule())
-            }
-            if model.zoomQuality.quality(at: model.zoom) == .digital {
-                Button { showZoomHelp = true } label: {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.caption)
-                        .foregroundStyle(.yellow)
-                        .padding(8)
-                        .background(.black.opacity(0.55), in: Circle())
-                }
-                .accessibilityLabel("Posible pérdida de detalle al ampliar")
-            }
-        }
-        .alert("Zoom digital", isPresented: $showZoomHelp) {
-            Button("Entendido", role: .cancel) {}
-        } message: {
-            Text("El aumento digital puede reducir el detalle de la imagen.")
-        }
-    }
-
-    private func cameraPreview(_ frame: UIImage) -> some View {
-        GeometryReader { geo in
-            let size = geo.size
-            let scale = max(size.width / max(1, frame.size.width),
-                            size.height / max(1, frame.size.height))
-            let imageSize = CGSize(width: frame.size.width * scale, height: frame.size.height * scale)
-            ZStack {
-                Image(uiImage: frame).resizable().scaledToFill()
-                    .frame(width: size.width, height: size.height).clipped()
-                if gridEnabled {
-                    Path { path in
-                        for fraction in [CGFloat(1.0/3), CGFloat(2.0/3)] {
-                            path.move(to: CGPoint(x: size.width*fraction, y: 0))
-                            path.addLine(to: CGPoint(x: size.width*fraction, y: size.height))
-                            path.move(to: CGPoint(x: 0, y: size.height*fraction))
-                            path.addLine(to: CGPoint(x: size.width, y: size.height*fraction))
-                        }
-                    }
-                    .stroke(.white.opacity(0.55), lineWidth: 0.75)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-                }
-                if levelEnabled {
-                    CameraLevelOverlay()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .allowsHitTesting(false)
-                }
-                if let point = focusPoint {
-                    RoundedRectangle(cornerRadius: 5)
-                        .stroke(.yellow, lineWidth: 1.5)
-                        .frame(width: 62, height: 62)
-                        .position(point)
-                        .allowsHitTesting(false)
-                }
-            }
-            .frame(width: size.width, height: size.height)
-            .overlay(alignment: .topLeading) {
-                if let previous {
-                    Button("Usar foto anterior") { accept(previous) }
-                        .font(.caption.weight(.semibold))
-                        .padding(8)
-                        .background(.black.opacity(0.65), in: Capsule())
-                        .padding(8)
-                }
-            }
-            .overlay(alignment: .top) {
-                if guideEnabled, let hint = model.guidance {
-                    CompositionGuideBadge(hint: hint, allowZoom: zoomSuggestions) { value in
-                        model.setZoom(value)
-                    }
-                    .padding(.top, 12)
-                }
-            }
-            .overlay(alignment: .bottom) {
-                if focusPoint == nil {
-                    VStack(spacing: 4) {
-                        if model.darkFace && lightEnabled {
-                            Label("Busca luz frente al rostro", systemImage: "sun.max")
-                        }
-                        if model.motionRisk {
-                            Label("Mantén el teléfono firme", systemImage: "hand.raised")
-                        }
-                    }
-                    .font(.caption.weight(.medium))
-                    .padding(9)
-                    .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 12))
-                    .padding(.bottom, 12)
-                    .opacity(model.darkFace && lightEnabled || model.motionRisk ? 1 : 0)
-                    .allowsHitTesting(false)
-                }
-            }
-            .clipped()
-            .contentShape(Rectangle())
-            .gesture(MagnificationGesture().onChanged { magnification in
-                if pinchStart == nil { pinchStart = model.zoom }
-                model.setZoom((pinchStart ?? model.zoom) * magnification)
-            }.onEnded { _ in pinchStart = nil })
-            .simultaneousGesture(DragGesture(minimumDistance: 0)
-                .onChanged { value in
-                    guard size.width > 0, size.height > 0 else { return }
-                    if touchStart == nil {
-                        let point = value.startLocation
-                        touchStart = point
-                        touchBias = bias
-                        focusPoint = point
-                        focusTask?.cancel()
-                        holdTask?.cancel()
-                        let x = (point.x + (imageSize.width - size.width) / 2) / max(1, imageSize.width)
-                        let y = (point.y + (imageSize.height - size.height) / 2) / max(1, imageSize.height)
-                        model.focus(CGPoint(x: min(1, max(0, x)), y: min(1, max(0, y))))
-                        if model.capabilities.canLock {
-                            holdTask = Task { @MainActor in
-                                try? await Task.sleep(for: .seconds(0.7))
-                                if !Task.isCancelled { model.lockFocus() }
-                            }
-                        }
-                    }
-                    let distance = hypot(value.translation.width, value.translation.height)
-                    if distance > 10 { holdTask?.cancel() }
-                    if abs(value.translation.height) > 8 {
-                        let proposed = touchBias - Double(value.translation.height / 90)
-                        bias = min(Double(model.capabilities.maxBias), max(Double(model.capabilities.minBias), proposed))
-                        model.exposure(Float(bias))
-                    }
-                }
-                .onEnded { _ in
-                    touchStart = nil
-                    holdTask?.cancel()
-                    focusTask?.cancel()
-                    focusTask = Task { @MainActor in
-                        try? await Task.sleep(for: .seconds(3))
-                        if !Task.isCancelled && !model.locked { focusPoint = nil }
-                    }
-                })
-            .overlay(alignment: .bottom) {
-                if focusPoint != nil || model.locked {
-                    VStack(spacing: 4) {
-                        if model.locked { Text("AE/AF bloqueado").font(.caption.weight(.semibold)) }
-                        if model.capabilities.maxBias > model.capabilities.minBias {
-                            HStack {
-                                Image(systemName: "sun.min")
-                                Slider(value: Binding(get: { bias }, set: {
-                                    bias = $0
-                                    model.exposure(Float($0))
-                                }), in: Double(model.capabilities.minBias)...Double(model.capabilities.maxBias))
-                                Text(String(format: "%+.1f EV", bias)).font(.caption.monospacedDigit())
-                            }
-                            .accessibilityLabel("Compensación de exposición")
-                        }
-                    }
-                    .padding(10)
-                    .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 12))
-                    .padding(8)
-                }
-            }
-            .position(x: geo.size.width/2, y: geo.size.height/2)
-        }
-    }
 }

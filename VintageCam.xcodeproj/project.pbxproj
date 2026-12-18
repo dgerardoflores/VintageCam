@@ -23,6 +23,10 @@
         000000000000000000000074 /* CameraPipeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000073 /* CameraPipeline.swift */; };
         000000000000000000000076 /* CameraViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000075 /* CameraViewModel.swift */; };
         000000000000000000000078 /* CameraLevelOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000077 /* CameraLevelOverlay.swift */; };
+        E00000000000000000000004 /* CameraDiagnosticsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000004 /* CameraDiagnosticsView.swift */; };
+        E00000000000000000000003 /* CameraZoomControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000003 /* CameraZoomControls.swift */; };
+        E00000000000000000000002 /* CameraPreviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000002 /* CameraPreviewView.swift */; };
+        E00000000000000000000001 /* CameraControlsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000001 /* CameraControlsView.swift */; };
         00000000000000000000007B /* ZoomFormatting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000007A /* ZoomFormatting.swift */; };
         00000000000000000000007E /* PhotoEditorViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000007D /* PhotoEditorViewModel.swift */; };
 
@@ -67,6 +71,10 @@
         000000000000000000000073 /* CameraPipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraPipeline.swift; sourceTree = "<group>"; };
         000000000000000000000075 /* CameraViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraViewModel.swift; sourceTree = "<group>"; };
         000000000000000000000077 /* CameraLevelOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraLevelOverlay.swift; sourceTree = "<group>"; };
+        F00000000000000000000004 /* CameraDiagnosticsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraDiagnosticsView.swift; sourceTree = "<group>"; };
+        F00000000000000000000003 /* CameraZoomControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraZoomControls.swift; sourceTree = "<group>"; };
+        F00000000000000000000002 /* CameraPreviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraPreviewView.swift; sourceTree = "<group>"; };
+        F00000000000000000000001 /* CameraControlsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraControlsView.swift; sourceTree = "<group>"; };
         00000000000000000000007A /* ZoomFormatting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZoomFormatting.swift; sourceTree = "<group>"; };
         00000000000000000000007D /* PhotoEditorViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoEditorViewModel.swift; sourceTree = "<group>"; };
 
@@ -161,6 +169,10 @@
                 000000000000000000000073 /* CameraPipeline.swift */,
                 000000000000000000000075 /* CameraViewModel.swift */,
                 000000000000000000000077 /* CameraLevelOverlay.swift */,
+                F00000000000000000000004 /* CameraDiagnosticsView.swift */,
+                F00000000000000000000003 /* CameraZoomControls.swift */,
+                F00000000000000000000002 /* CameraPreviewView.swift */,
+                F00000000000000000000001 /* CameraControlsView.swift */,
             );
             path = Camera;
             sourceTree = "<group>";
@@ -367,6 +379,10 @@
                 000000000000000000000074 /*  CameraPipeline.swift in Sources */,
                 000000000000000000000076 /*  CameraViewModel.swift in Sources */,
                 000000000000000000000078 /*  CameraLevelOverlay.swift in Sources */,
+                E00000000000000000000004 /* CameraDiagnosticsView.swift in Sources */,
+                E00000000000000000000003 /* CameraZoomControls.swift in Sources */,
+                E00000000000000000000002 /* CameraPreviewView.swift in Sources */,
+                E00000000000000000000001 /* CameraControlsView.swift in Sources */,
                 00000000000000000000007B /*  ZoomFormatting.swift in Sources */,
                 00000000000000000000007E /*  PhotoEditorViewModel.swift in Sources */,
 
