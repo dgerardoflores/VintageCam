@@ -72,14 +72,19 @@ private fun VintageApp(model: EditorViewModel = viewModel()) {
     var camera by remember { mutableStateOf(false) }
     var video by remember { mutableStateOf<android.net.Uri?>(null) }
     var projects by remember { mutableStateOf(false) }
+    var videoProjects by remember { mutableStateOf(false) }
+    var videoProjectId by remember { mutableStateOf<String?>(null) }
     var projectMessage by remember { mutableStateOf<String?>(null) }
     val projectScope = rememberCoroutineScope()
-    val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> video = uri }
+    val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> videoProjectId = null; video = uri }
     var export by remember { mutableStateOf(false) }
     var preserveMetadata by remember { mutableStateOf(false) }
     var includeLocation by remember { mutableStateOf(false) }
     var tab by remember { mutableStateOf("Filtros") }
     var compare by remember { mutableStateOf(false) }
+    val favoriteStore = remember(context) { StyleFavorites(context) }
+    var favorites by remember { mutableStateOf(favoriteStore.ids()) }
+    var favoritesOnly by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) { model.open(uri); tab = "Filtros"; compare = false }
     }
@@ -104,6 +109,8 @@ private fun VintageApp(model: EditorViewModel = viewModel()) {
     if (camera) {
         CameraScreen(recipe = state.recipe, onClose = { camera = false }, onPhoto = { uri ->
             camera = false; model.openCapture(uri, state.recipe); tab = "Filtros"; compare = false
+        }, onVideo = { uri, _ ->
+            videoProjectId = null; video = uri; camera = false
         })
         return
     }
@@ -142,7 +149,8 @@ private fun VintageApp(model: EditorViewModel = viewModel()) {
                 Button(onClick = openPhotos, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Abrir fototeca") }
                 OutlinedButton(onClick = openCamera, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Abrir cámara") }
                 OutlinedButton(onClick = { projects = true }, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Biblioteca de proyectos") }
-                OutlinedButton(onClick = { videoPicker.launch("video/*") }, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Exportar video") }
+                OutlinedButton(onClick = { videoPicker.launch("video/*") }, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Importar video") }
+                OutlinedButton(onClick = { videoProjects = true }, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Proyectos de video") }
                 if (state.loading) CircularProgressIndicator()
                 if (state.sessionAvailable) {
                     TextButton(onClick = model::resumeSession, enabled = !state.loading) { Text("Recuperar última sesión") }
@@ -190,7 +198,18 @@ private fun VintageApp(model: EditorViewModel = viewModel()) {
                                 }
                             }
                         }
-                        Text(state.recipe.preset?.name ?: state.recipe.style.name, color = Color.White, style = MaterialTheme.typography.titleMedium)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(state.recipe.preset?.name ?: state.recipe.style.name, color = Color.White,
+                                style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                            if (state.recipe.preset == null) TextButton(onClick = {
+                                favorites = favoriteStore.toggle(state.recipe.style.id)
+                            }) { Text(if (state.recipe.style.id in favorites) "♥ Favorito" else "♡ Favorito") }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FilterChip(!favoritesOnly, { favoritesOnly = false }, label = { Text("Todos") })
+                            FilterChip(favoritesOnly, { favoritesOnly = true }, label = { Text("Favoritos") })
+                        }
+                        if (favoritesOnly && favorites.isEmpty()) Text("Añade filtros a favoritos con el corazón.")
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
                             item {
                                 OutlinedButton(onClick = { importPreset.launch(arrayOf("application/*", "image/*", "text/xml")) },
@@ -201,7 +220,7 @@ private fun VintageApp(model: EditorViewModel = viewModel()) {
                                     onClick = { model.edit { it.copy(style = FilmCatalog.styles.first { s -> s.id == "unfiltered" }, preset = preset) } },
                                     label = { Text(preset.name) })
                             }
-                            items(FilmCatalog.styles, key = { it.id }) { style ->
+                            items(StyleFavorites.ordered().filter { !favoritesOnly || it.id in favorites }, key = { it.id }) { style ->
                                 StyleTile(style, state.source, state.recipe.preset == null && state.recipe.style == style) {
                                     model.edit { it.copy(style = style, preset = null) }; compare = false
                                 }
@@ -261,7 +280,12 @@ private fun VintageApp(model: EditorViewModel = viewModel()) {
     if (projects) PhotoProjectsDialog(onClose = { projects = false }) { uri, recipe -> model.openProject(uri, recipe) }
     projectMessage?.let { AlertDialog(onDismissRequest = { projectMessage = null }, text = { Text(it) },
         confirmButton = { TextButton(onClick = { projectMessage = null }) { Text("Aceptar") } }) }
-    video?.let { uri -> VideoExportDialog(uri, state.recipe.style) { video = null } }
+    if (videoProjects) VideoProjectsDialog(onClose = { videoProjects = false }) { project ->
+        videoProjectId = project.id
+        video = project.original
+        videoProjects = false
+    }
+    video?.let { uri -> VideoExportDialog(uri, state.recipe, videoProjectId) { video = null; videoProjectId = null } }
     state.message?.let { message ->
         AlertDialog(onDismissRequest = { model.clearMessage() }, text = { Text(message) },
             confirmButton = { TextButton(onClick = { model.clearMessage() }) { Text("OK") } },

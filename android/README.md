@@ -1,42 +1,25 @@
 # VintageCam para Android
 
-Primera versión nativa en Kotlin, Jetpack Compose y CameraX. Funciona en Android 10 (API 29) o posterior.
-
-## Funciones disponibles
-
-- Selección de fotos mediante el selector de Android.
-- Captura con cámara frontal o trasera.
-- 24 estilos con tablas de color derivadas de las definiciones de iOS.
-- Intensidad, exposición, grano y recortes centrados.
-- Comparación con la foto original.
-- Guardado JPEG en Pictures/VintageCam y compartir la copia guardada.
-- Importación local parcial de presets XMP y de metadatos XMP en DNG, HEIC o JPEG.
+Aplicación nativa Kotlin y Jetpack Compose para Android 10 o posterior. Usa CameraX para captura, OpenGL ES y CPU para fotos, y Media3 para exportación de video local.
 
 ## Compilar
 
-Abre esta carpeta en Android Studio o usa el wrapper con JDK 17 o posterior y Android SDK 37 instalado.
+Abre esta carpeta en Android Studio o configura JDK 17 y Android SDK 37.
 
 ```bash
-./gradlew :app:assembleDebug :app:testDebugUnitTest
+./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 ```
 
-El APK de depuración se genera en `app/build/outputs/apk/debug/app-debug.apk`.
-Configura el SDK mediante Android Studio, `ANDROID_HOME` o un `local.properties` local.
+El APK de depuración queda en `app/build/outputs/apk/debug/`.
 
-## Motor de imagen
+## Uso
 
-El motor de referencia usa CPU en sRGB lineal con interpolación trilineal. Para ciertas imágenes opacas de hasta 4 megapíxeles intenta un pase de LUT con OpenGL ES 3 y vuelve a CPU si no está disponible. Las tablas RGB16 están en `app/src/main/assets/luts/`. Para regenerarlas desde las definiciones Swift, ejecuta desde la raíz del repositorio
+Selecciona una foto o abre la cámara. Los filtros favoritos se guardan localmente. En Cámara, abre Controles para activar la grilla, el nivel, el flash o el temporizador cuando estén disponibles. Usa los dedos para acercar y toca para enfocar.
 
-```bash
-python3 tools/export_android_luts.py
-```
+Para grabar, selecciona Video en la cámara y decide si usas micrófono. Al detener, se abre un proyecto local con el original. Ajusta el filtro, duración, velocidad, volumen y formato. Puedes añadir música local, usar solo el micrófono o mezclar ambos. Guarda la versión filtrada en Películas. También puedes importar videos y recuperar proyectos desde la pantalla principal.
 
-La generación requiere `swiftc` en macOS. Las tablas no garantizan igualdad píxel a píxel con Core Image. La halación y el grano de Android son aproximaciones propias. El procesamiento de exportación usa memoria local y rechaza imágenes que superan el límite conservador del dispositivo. La opción optimizada reduce la resolución cuando sea necesario.
+## Motor y límites
 
-## Alcance inicial
+Las tablas RGB16 se encuentran en `app/src/main/assets/luts/` y se generan desde las definiciones iOS con `python3 tools/export_android_luts.py` desde la raíz del repositorio. El script requiere Swift en macOS.
 
-La cámara muestra una vista previa sin filtro y aplica el estilo en el editor. La adaptación de escena y la detección de rostros son locales y dependen de la disponibilidad del dispositivo. La exportación es JPEG SDR y permite conservar metadatos seleccionados o ubicación. La vista previa filtrada en vivo y la exportación HEIF/HDR siguen pendientes.
-
-Los presets importados aproximan exposición, contraste, saturación, vibrancia, sombras, luces, grano y conversión monocroma. Las curvas, máscaras, perfiles de cámara y otros ajustes Lightroom requieren trabajo adicional. Una imagen sin XMP incrustado no contiene un preset recuperable.
-
-Los cambios de estilo se procesan en segundo plano. Conviene validar color, memoria y velocidad en varios dispositivos físicos antes de publicar en Google Play.
+La exportación de fotos es JPEG SDR. El video usa Media3 con LUT de color y conversión HDR a SDR. La vista del editor de video reproduce el original. Grano, halación, mezcla de música, HEIF/HDR y otras diferencias se detallan en [homologación](../docs/platform-parity.md). Los resultados requieren verificación en dispositivos físicos.

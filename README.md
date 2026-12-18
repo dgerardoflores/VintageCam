@@ -10,7 +10,7 @@ Editor y cámara fotográfica nativos para iOS y Android, con estilos inspirados
 | iOS 17 o posterior | Android 10 (API 29) o posterior |
 | Cámara filtrada, edición de fotos y flujo de video | Cámara, edición de fotos y exportación JPEG |
 
-Las funciones disponibles varían por plataforma. Consulta las guías de [iOS](docs/guides/video-workflow.md) y [Android](android/README.md) para conocer sus límites.
+Consulta la [matriz de homologación](docs/platform-parity.md) para conocer funciones compartidas y límites por plataforma.
 
 ## Inicio rápido
 
@@ -70,6 +70,7 @@ Consulta [desarrollo](docs/development.md) para pruebas adicionales y preparaci�
 ## Documentación
 
 - [Índice de documentación](docs/README.md)
+- [Homologación iOS y Android](docs/platform-parity.md)
 - [Arquitectura](docs/architecture.md)
 - [Motor de imagen y calibración](docs/research/image-engine.md)
 - [Guía de cámara](docs/guides/camera-assistant.md)

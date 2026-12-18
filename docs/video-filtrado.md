@@ -1,15 +1,16 @@
 # Video con filtro
 
-## iPhone
+## Flujo compartido
 
-Selecciona un estilo en la cámara y pulsa el botón de video. Al detener la grabación se abre el editor con el estilo elegido. Pulsa «Guardar video filtrado en Fotos» para renderizar y guardar una versión. El proyecto conserva la captura original y permite volver a editarla. El filtro se aplica durante la exportación.
+1. Abre Cámara y graba un video.
+2. Al detener, se crea un proyecto local con el original.
+3. Ajusta el filtro, intensidad, exposición, recorte temporal, velocidad, formato y audio.
+4. Guarda una versión filtrada en Fotos o Películas. El original del proyecto permanece disponible.
 
-## Android
+También puedes importar videos desde la biblioteca de proyectos.
 
-Selecciona el estilo en el editor, abre la cámara y elige «Video». Puedes activar o desactivar el micrófono. Al detener la grabación, la aplicación procesa el video localmente y guarda la versión filtrada en Películas/VintageCam. Si se deniega el micrófono, la grabación continúa sin sonido.
+## Diferencias
 
-La exportación Android aplica el color del estilo, intensidad, exposición y controles de color mediante una LUT. Aún no reproduce el grano ni la halación de las fotos. La exportación convierte HDR a SDR. La vista previa y el archivo final pueden diferir por el procesamiento y la codificación.
+En iOS la vista previa del editor muestra la composición filtrada y permite elegir música compatible de la biblioteca. En Android la vista previa reproduce el original y el filtro y la mezcla de música local se aplican al exportar. Android exporta a SDR mediante Media3 y aún no aplica grano ni halación al video. Consulta la [matriz de homologación](platform-parity.md).
 
-## Verificación en dispositivo
-
-Graba clips cortos con cada estilo, con y sin micrófono. Comprueba el color del archivo guardado, la orientación, el audio, la reproducción y que el original de iOS siga disponible en el proyecto. La compilación por sí sola no valida estos puntos.
+La compilación no valida la calidad visual ni la reproducción en hardware real. Verifica orientación, duración, audio, color y recorte en ambos sistemas con el mismo clip.

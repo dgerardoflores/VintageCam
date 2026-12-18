@@ -12,8 +12,6 @@ import androidx.camera.video.Recorder
 import androidx.camera.video.Recording
 import androidx.camera.video.VideoCapture
 import androidx.camera.video.VideoRecordEvent
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
 import android.net.Uri
 import android.util.Size
 import androidx.camera.core.resolutionselector.ResolutionSelector
@@ -27,7 +25,10 @@ import androidx.compose.ui.layout.ContentScale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicReference
 import android.os.SystemClock
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
@@ -50,18 +51,39 @@ import java.io.File
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
-fun CameraScreen(recipe: EditRecipe, onClose: () -> Unit, onPhoto: (Uri) -> Unit) {
+fun CameraScreen(recipe: EditRecipe, onClose: () -> Unit, onPhoto: (Uri) -> Unit, onVideo: (Uri, EditRecipe) -> Unit) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
+    var boundCamera by remember { mutableStateOf<Camera?>(null) }
+    var grid by remember { mutableStateOf(false) }
+    var level by remember { mutableStateOf(false) }
+    var controls by remember { mutableStateOf(false) }
+    var flash by remember { mutableIntStateOf(ImageCapture.FLASH_MODE_OFF) }
+    var timer by remember { mutableIntStateOf(0) }
+    var countdown by remember { mutableIntStateOf(0) }
+    var zoom by remember { mutableFloatStateOf(1f) }
+    var minZoom by remember { mutableFloatStateOf(1f) }
+    var maxZoom by remember { mutableFloatStateOf(1f) }
+    var exposure by remember { mutableIntStateOf(0) }
+    fun setZoom(value: Float) {
+        val target = value.coerceIn(minZoom, maxZoom)
+        boundCamera?.cameraControl?.setZoomRatio(target)
+        zoom = target
+    }
+    fun setExposure(value: Int) {
+        val range = boundCamera?.cameraInfo?.exposureState?.exposureCompensationRange ?: return
+        exposure = value.coerceIn(range.lower, range.upper)
+        boundCamera?.cameraControl?.setExposureCompensationIndex(exposure)
+    }
     var videoMode by remember { mutableStateOf(false) }
     var videoCapture by remember { mutableStateOf<VideoCapture<Recorder>?>(null) }
     var recording by remember { mutableStateOf<Recording?>(null) }
     var processing by remember { mutableStateOf(false) }
     var microphone by remember { mutableStateOf(true) }
-    var savedVideo by remember { mutableStateOf(false) }
     var front by remember { mutableStateOf(false) }
     var capture by remember { mutableStateOf<ImageCapture?>(null) }
+    LaunchedEffect(capture, flash) { capture?.flashMode = flash }
     var error by remember { mutableStateOf<String?>(null) }
     var taking by remember { mutableStateOf(false) }
     var streaming by remember { mutableStateOf(false) }
@@ -116,12 +138,16 @@ fun CameraScreen(recipe: EditRecipe, onClose: () -> Unit, onPhoto: (Uri) -> Unit
                     provider?.unbindAll()
                     if (videoMode) {
                         val video = VideoCapture.withOutput(Recorder.Builder().build())
-                        provider?.bindToLifecycle(owner, selector, preview, video, analysis)
+                        boundCamera = provider?.bindToLifecycle(owner, selector, preview, video, analysis)
                         videoCapture = video
                     } else {
-                        provider?.bindToLifecycle(owner, selector, preview, image, analysis)
+                        boundCamera = provider?.bindToLifecycle(owner, selector, preview, image, analysis)
                         capture = image
                     }
+                    boundCamera?.cameraInfo?.zoomState?.value?.let {
+                        minZoom = it.minZoomRatio; maxZoom = it.maxZoomRatio; zoom = it.zoomRatio
+                    }
+                    exposure = boundCamera?.cameraInfo?.exposureState?.exposureCompensationIndex ?: 0
                     error = null
                 } catch (e: Exception) {
                     capture = null
@@ -134,6 +160,7 @@ fun CameraScreen(recipe: EditRecipe, onClose: () -> Unit, onPhoto: (Uri) -> Unit
             view.previewStreamState.removeObserver(observer)
             provider?.unbindAll()
             capture = null
+            boundCamera = null
             videoCapture = null
             streaming = false
             filtered = null
@@ -150,7 +177,6 @@ fun CameraScreen(recipe: EditRecipe, onClose: () -> Unit, onPhoto: (Uri) -> Unit
             if (withAudio && ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                 pending = pending.withAudioEnabled()
             }
-            savedVideo = false
             error = null
             recording = pending.start(ContextCompat.getMainExecutor(context)) { event ->
                 if (event is VideoRecordEvent.Finalize) {
@@ -160,15 +186,7 @@ fun CameraScreen(recipe: EditRecipe, onClose: () -> Unit, onPhoto: (Uri) -> Unit
                         processing = false
                         error = "La grabación se interrumpió. Inténtalo de nuevo."
                     } else {
-                        processing = true
-                        scope.launch {
-                            try {
-                                VideoExporter.export(context, Uri.fromFile(file), snapshot)
-                                savedVideo = true
-                            } catch (e: CancellationException) { throw e }
-                            catch (e: Exception) { error = e.message ?: "No se pudo guardar el video filtrado." }
-                            finally { file.delete(); processing = false }
-                        }
+                        onVideo(Uri.fromFile(file), snapshot)
                     }
                 }
             }
@@ -181,8 +199,33 @@ fun CameraScreen(recipe: EditRecipe, onClose: () -> Unit, onPhoto: (Uri) -> Unit
         if (!granted) microphone = false
         beginRecording(granted && microphone)
     }
-    BackHandler(enabled = recording != null || processing) {
-        if (!processing) {
+    fun takePhoto() {
+        val camera = capture ?: return
+        if (taking) return
+        taking = true
+        scope.launch {
+            try {
+                for (remaining in timer downTo 1) { countdown = remaining; delay(1000) }
+                countdown = 0
+                val file = File.createTempFile("capture_", ".jpg", context.cacheDir)
+                camera.takePicture(ImageCapture.OutputFileOptions.Builder(file).build(),
+                    ContextCompat.getMainExecutor(context), object : ImageCapture.OnImageSavedCallback {
+                        override fun onImageSaved(output: ImageCapture.OutputFileResults) {
+                            taking = false
+                            onPhoto(Uri.fromFile(file))
+                        }
+                        override fun onError(exception: ImageCaptureException) {
+                            taking = false
+                            file.delete()
+                            error = "No se pudo capturar la foto."
+                        }
+                    })
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { taking = false; countdown = 0; error = "No se pudo capturar la foto." }
+        }
+    }
+    BackHandler(enabled = recording != null || processing || taking) {
+        if (!processing && !taking && recording != null) {
             processing = true
             recording?.stop()
         }
@@ -193,18 +236,59 @@ fun CameraScreen(recipe: EditRecipe, onClose: () -> Unit, onPhoto: (Uri) -> Unit
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
         filtered?.let { Image(it.asImageBitmap(), "Vista previa filtrada", Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+        Box(Modifier.fillMaxSize().cameraGestures(boundCamera, view, ::setZoom))
+        CameraGuides(grid, level, context)
         if (!streaming && error == null) CircularProgressIndicator(Modifier.align(Alignment.Center))
         Row(Modifier.align(Alignment.TopStart).statusBarsPadding().padding(16.dp)) {
-            Button(onClick = onClose, enabled = recording == null && !processing) { Text("Cerrar") }
+            Button(onClick = onClose, enabled = recording == null && !processing && !taking) { Text("Cerrar") }
+            Spacer(Modifier.width(8.dp))
+            Button(onClick = { controls = !controls }) { Text("Controles") }
+        }
+        if (controls) Column(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 64.dp, end = 12.dp)
+            .background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(12.dp)).padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Grilla", color = Color.White); Switch(grid, { grid = it })
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Nivel", color = Color.White); Switch(level, { level = it })
+            }
+            if (!videoMode && boundCamera?.cameraInfo?.hasFlashUnit() == true) {
+                Text("Flash", color = Color.White)
+                Row {
+                    listOf(ImageCapture.FLASH_MODE_OFF to "No", ImageCapture.FLASH_MODE_AUTO to "Auto",
+                        ImageCapture.FLASH_MODE_ON to "Sí").forEach { (mode, label) ->
+                        FilterChip(flash == mode, { flash = mode }, label = { Text(label) })
+                    }
+                }
+            }
+            if (!videoMode) {
+                Text("Temporizador", color = Color.White)
+                Row { listOf(0, 3, 10).forEach { seconds ->
+                    FilterChip(timer == seconds, { timer = seconds }, label = { Text(if (seconds == 0) "No" else "${seconds}s") })
+                } }
+            }
         }
         Column(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             error?.let { Text(it, color = Color.White) }
-            if (savedVideo) Text("Video filtrado guardado en Películas", color = Color.White)
+            if (countdown > 0) Text("${countdown}s", color = Color.White, style = MaterialTheme.typography.headlineMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(0.5f, 1f, 2f).filter { it >= minZoom && it <= maxZoom }.forEach { ratio ->
+                    FilterChip(kotlin.math.abs(zoom-ratio) < 0.05f, { setZoom(ratio) },
+                        label = { Text(if (ratio == 0.5f) "0.5×" else "${ratio.toInt()}×") })
+                }
+            }
+            if (controls) boundCamera?.cameraInfo?.exposureState?.let { state ->
+                val range = state.exposureCompensationRange
+                if (range.lower < range.upper) {
+                    Text("Exposición · $exposure", color = Color.White)
+                    Slider(exposure.toFloat(), { setExposure(it.toInt()) }, valueRange = range.lower.toFloat()..range.upper.toFloat())
+                }
+            }
             if (processing) { CircularProgressIndicator(); Text("Aplicando filtro…", color = Color.White) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = !videoMode, onClick = { videoMode = false; savedVideo = false },
+                FilterChip(selected = !videoMode, onClick = { videoMode = false },
                     enabled = recording == null && !processing && !taking, label = { Text("Foto") })
-                FilterChip(selected = videoMode, onClick = { videoMode = true; savedVideo = false },
+                FilterChip(selected = videoMode, onClick = { videoMode = true },
                     enabled = recording == null && !processing && !taking, label = { Text("Video") })
             }
             if (videoMode) Row(verticalAlignment = Alignment.CenterVertically) {
@@ -227,23 +311,9 @@ fun CameraScreen(recipe: EditRecipe, onClose: () -> Unit, onPhoto: (Uri) -> Unit
                             audioPermission.launch(Manifest.permission.RECORD_AUDIO)
                         } else beginRecording(microphone)
                     }) { Text(if (recording != null) "Detener" else "Grabar video") }
-                } else Button(enabled = capture != null && !taking, onClick = {
-                    val camera = capture ?: return@Button
-                    taking = true
-                    val file = File.createTempFile("capture_", ".jpg", context.cacheDir)
-                    camera.takePicture(ImageCapture.OutputFileOptions.Builder(file).build(),
-                        ContextCompat.getMainExecutor(context), object : ImageCapture.OnImageSavedCallback {
-                            override fun onImageSaved(output: ImageCapture.OutputFileResults) {
-                                taking = false
-                                onPhoto(Uri.fromFile(file))
-                            }
-                            override fun onError(exception: ImageCaptureException) {
-                                taking = false
-                                file.delete()
-                                error = "No se pudo capturar la foto."
-                            }
-                        })
-                }) { Text(if (taking) "Capturando…" else "Capturar") }
+                } else Button(enabled = capture != null && !taking, onClick = ::takePhoto) {
+                    Text(if (taking) "Capturando…" else "Capturar")
+                }
             }
         }
     }
