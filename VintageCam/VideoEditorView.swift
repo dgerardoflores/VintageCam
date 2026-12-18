@@ -141,7 +141,7 @@ struct VideoEditorView: View {
                     } label: {
                         HStack {
                             if exporting { ProgressView() }
-                            Text("Exportar versión a Fotos").frame(maxWidth: .infinity)
+                            Text("Guardar video filtrado en Fotos").frame(maxWidth: .infinity)
                         }
                     }
                     .buttonStyle(.borderedProminent)

@@ -2,7 +2,6 @@ package com.vintagecam.android
 
 import com.vintagecam.android.filters.rendering.VideoColorLut
 
-import com.vintagecam.android.filters.color.ColorLut
 import com.vintagecam.android.filters.profiles.FilmStyle
 
 import android.content.ContentValues
@@ -25,14 +24,17 @@ import kotlin.coroutines.resumeWithException
 /** Exports SDR video locally. Film LUTs are linear sRGB, matching Media3's SDR working space. */
 @UnstableApi
 object VideoExporter {
-    suspend fun export(context: Context, input: Uri, style: FilmStyle): Uri {
+    suspend fun export(context: Context, input: Uri, style: FilmStyle): Uri =
+        export(context, input, EditRecipe(style = style))
+
+    suspend fun export(context: Context, input: Uri, recipe: EditRecipe): Uri {
         val output = File.createTempFile("vc_video_", ".mp4", context.cacheDir)
         try {
             // Transformer requires a destination path that does not yet exist.
             check(output.delete())
             withContext(Dispatchers.Main) {
                 suspendCancellableCoroutine<Unit> { continuation ->
-                    val effects = if (style.hasLut) Effects(emptyList(), listOf(VideoColorLut.create(context, style))) else Effects.EMPTY
+                    val effects = Effects(emptyList(), listOf(VideoColorLut.create(context, recipe)))
                     val item = EditedMediaItem.Builder(MediaItem.fromUri(input)).setEffects(effects).build()
                     val sequence = EditedMediaItemSequence.Builder(item).build()
                     val composition = Composition.Builder(sequence)

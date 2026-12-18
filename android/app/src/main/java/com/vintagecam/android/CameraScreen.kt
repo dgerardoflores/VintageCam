@@ -2,6 +2,18 @@ package com.vintagecam.android
 
 import com.vintagecam.android.filters.rendering.FilmRenderer
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.video.FileOutputOptions
+import androidx.camera.video.Recorder
+import androidx.camera.video.Recording
+import androidx.camera.video.VideoCapture
+import androidx.camera.video.VideoRecordEvent
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import android.net.Uri
 import android.util.Size
 import androidx.camera.core.resolutionselector.ResolutionSelector
@@ -36,10 +48,18 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import java.io.File
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 fun CameraScreen(recipe: EditRecipe, onClose: () -> Unit, onPhoto: (Uri) -> Unit) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
+    var videoMode by remember { mutableStateOf(false) }
+    var videoCapture by remember { mutableStateOf<VideoCapture<Recorder>?>(null) }
+    var recording by remember { mutableStateOf<Recording?>(null) }
+    var processing by remember { mutableStateOf(false) }
+    var microphone by remember { mutableStateOf(true) }
+    var savedVideo by remember { mutableStateOf(false) }
     var front by remember { mutableStateOf(false) }
     var capture by remember { mutableStateOf<ImageCapture?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -50,7 +70,7 @@ fun CameraScreen(recipe: EditRecipe, onClose: () -> Unit, onPhoto: (Uri) -> Unit
     SideEffect { currentRecipe.set(recipe) }
     val renderer = remember(context) { FilmRenderer(context.applicationContext) }
     val view = remember { PreviewView(context) }
-    DisposableEffect(owner, front) {
+    DisposableEffect(owner, front, videoMode) {
         val observer = androidx.lifecycle.Observer<PreviewView.StreamState> { streaming = it == PreviewView.StreamState.STREAMING }
         view.previewStreamState.observe(owner, observer)
         val future = ProcessCameraProvider.getInstance(context)
@@ -94,8 +114,14 @@ fun CameraScreen(recipe: EditRecipe, onClose: () -> Unit, onPhoto: (Uri) -> Unit
                         } finally { proxy.close() }
                     }
                     provider?.unbindAll()
-                    provider?.bindToLifecycle(owner, selector, preview, image, analysis)
-                    capture = image
+                    if (videoMode) {
+                        val video = VideoCapture.withOutput(Recorder.Builder().build())
+                        provider?.bindToLifecycle(owner, selector, preview, video, analysis)
+                        videoCapture = video
+                    } else {
+                        provider?.bindToLifecycle(owner, selector, preview, image, analysis)
+                        capture = image
+                    }
                     error = null
                 } catch (e: Exception) {
                     capture = null
@@ -108,26 +134,100 @@ fun CameraScreen(recipe: EditRecipe, onClose: () -> Unit, onPhoto: (Uri) -> Unit
             view.previewStreamState.removeObserver(observer)
             provider?.unbindAll()
             capture = null
+            videoCapture = null
             streaming = false
             filtered = null
             executor.shutdown()
         }
+    }
+    fun beginRecording(withAudio: Boolean) {
+        val captureVideo = videoCapture ?: return
+        val snapshot = currentRecipe.get()
+        val file = try { File.createTempFile("vc_capture_", ".mp4", context.cacheDir) }
+            catch (e: Exception) { error = "No hay espacio para grabar."; return }
+        try {
+            var pending = captureVideo.output.prepareRecording(context, FileOutputOptions.Builder(file).build())
+            if (withAudio && ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                pending = pending.withAudioEnabled()
+            }
+            savedVideo = false
+            error = null
+            recording = pending.start(ContextCompat.getMainExecutor(context)) { event ->
+                if (event is VideoRecordEvent.Finalize) {
+                    recording = null
+                    if (event.hasError()) {
+                        file.delete()
+                        processing = false
+                        error = "La grabación se interrumpió. Inténtalo de nuevo."
+                    } else {
+                        processing = true
+                        scope.launch {
+                            try {
+                                VideoExporter.export(context, Uri.fromFile(file), snapshot)
+                                savedVideo = true
+                            } catch (e: CancellationException) { throw e }
+                            catch (e: Exception) { error = e.message ?: "No se pudo guardar el video filtrado." }
+                            finally { file.delete(); processing = false }
+                        }
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            file.delete()
+            error = e.message ?: "No se pudo iniciar la grabación."
+        }
+    }
+    val audioPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (!granted) microphone = false
+        beginRecording(granted && microphone)
+    }
+    BackHandler(enabled = recording != null || processing) {
+        if (!processing) {
+            processing = true
+            recording?.stop()
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { recording?.stop() }
     }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
         filtered?.let { Image(it.asImageBitmap(), "Vista previa filtrada", Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
         if (!streaming && error == null) CircularProgressIndicator(Modifier.align(Alignment.Center))
         Row(Modifier.align(Alignment.TopStart).statusBarsPadding().padding(16.dp)) {
-            Button(onClick = onClose) { Text("Cerrar") }
+            Button(onClick = onClose, enabled = recording == null && !processing) { Text("Cerrar") }
         }
         Column(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             error?.let { Text(it, color = Color.White) }
+            if (savedVideo) Text("Video filtrado guardado en Películas", color = Color.White)
+            if (processing) { CircularProgressIndicator(); Text("Aplicando filtro…", color = Color.White) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = !videoMode, onClick = { videoMode = false; savedVideo = false },
+                    enabled = recording == null && !processing && !taking, label = { Text("Foto") })
+                FilterChip(selected = videoMode, onClick = { videoMode = true; savedVideo = false },
+                    enabled = recording == null && !processing && !taking, label = { Text("Video") })
+            }
+            if (videoMode) Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Micrófono", color = Color.White)
+                Switch(checked = microphone, onCheckedChange = { microphone = it },
+                    enabled = recording == null && !processing)
+            }
             Text("Vista previa filtrada", color = Color.White, style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(8.dp)).padding(8.dp))
             Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(onClick = { front = !front }, enabled = !taking) { Text("Girar") }
-                Button(enabled = capture != null && !taking, onClick = {
+                Button(onClick = { front = !front }, enabled = !taking && recording == null && !processing) { Text("Girar") }
+                if (videoMode) {
+                    Button(enabled = videoCapture != null && !processing, onClick = {
+                        val active = recording
+                        if (active != null) {
+                            processing = true
+                            active.stop()
+                        } else if (microphone && ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                            audioPermission.launch(Manifest.permission.RECORD_AUDIO)
+                        } else beginRecording(microphone)
+                    }) { Text(if (recording != null) "Detener" else "Grabar video") }
+                } else Button(enabled = capture != null && !taking, onClick = {
                     val camera = capture ?: return@Button
                     taking = true
                     val file = File.createTempFile("capture_", ".jpg", context.cacheDir)
